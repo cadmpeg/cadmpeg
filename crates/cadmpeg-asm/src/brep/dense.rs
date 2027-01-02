@@ -401,6 +401,7 @@ pub(super) const R_PCURVE_INTCURVE: u32 = 1 << 22;
 pub(super) const R_COMPUTED_EDGE_RANGE: u32 = 1 << 23;
 pub(super) const R_COEDGE_OWNER_MISMATCH: u32 = 1 << 24;
 pub(super) const R_CONSUMED_TOPOLOGY: u32 = 1 << 25;
+pub(super) const R_EMITTED_PROC_CURVE_REVERSED: u32 = 1 << 26;
 
 #[derive(Default)]
 pub(super) struct ReachCounts {

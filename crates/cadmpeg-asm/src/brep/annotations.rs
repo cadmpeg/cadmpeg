@@ -6,25 +6,28 @@
 use super::attributes::unknown_record_id;
 use super::dense::{
     u32_to_usize, IdCache, ReachableBits, RecordKind, RecordTableView, R_COMPUTED_EDGE_RANGE,
-    R_EMITTED_ATTR, R_EMITTED_ENTITY, R_EMITTED_PROC_CURVE, R_EMITTED_PROC_SURF, R_EMITTED_UNKNOWN,
+    R_CURVE, R_CURVE_FORWARD_USE, R_CURVE_REVERSED_USE, R_EMITTED_ATTR, R_EMITTED_ENTITY,
+    R_EMITTED_PROC_CURVE, R_EMITTED_PROC_CURVE_REVERSED, R_EMITTED_PROC_SURF, R_EMITTED_UNKNOWN,
     R_PCURVE,
 };
 use super::{AsmBrep, Carriers};
-use crate::ids::{brep_id, IdFormat};
+use crate::ids::{brep_id, brep_key, IdFormat};
 use crate::sab::Record;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{AttributeId, Identity, PcurveId, ProceduralCurveId, ProceduralSurfaceId};
+use cadmpeg_ir::ids::{
+    AttributeId, CurveId, Identity, PcurveId, ProceduralCurveId, ProceduralSurfaceId,
+};
 use cadmpeg_ir::{Exactness, StreamName};
 
 use crate::fast_hash::{FastMap, FastSet};
 use cadmpeg_core::parallelism::Schedule;
 
 /// Provenance tag for a source record or a synthetic procedural entity.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum AnnotationTag {
     /// The full name stored by a source SAB record.
     Record(String),
@@ -428,6 +431,24 @@ impl Rows<'_, '_> {
             derived_fields,
         )
     }
+
+    fn row_pair(
+        &self,
+        record: &Record,
+        id: Identity,
+        reversed: Option<Identity>,
+        tag: AnnotationTag,
+        derived_fields: Vec<&'static str>,
+    ) -> Result<(AnnotationRecord, Option<AnnotationRecord>), cadmpeg_core::CodecError> {
+        let reversed = match reversed {
+            Some(reversed_id) => {
+                Some(self.row(record, reversed_id, tag.clone(), derived_fields.clone())?)
+            }
+            None => None,
+        };
+        let primary = self.row(record, id, tag, derived_fields)?;
+        Ok((primary, reversed))
+    }
 }
 
 pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
@@ -478,8 +499,20 @@ pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
             }
             if !DERIVED_ONLY || !derived_fields.is_empty() {
                 let id = id_cache.for_pos(canon, index);
-                out.annotation_records
-                    .push(rows.source_row(record, id, derived_fields)?);
+                let both = R_CURVE | R_CURVE_FORWARD_USE | R_CURVE_REVERSED_USE;
+                let reversed =
+                    ((bits & R_EMITTED_ENTITY) != 0 && (bits & both) == both).then(|| {
+                        brep_id!(format, CurveId, "entity", brep_key!(index, ":reversed")).into()
+                    });
+                let (primary, reversed) = rows.row_pair(
+                    record,
+                    id,
+                    reversed,
+                    AnnotationTag::Record(record.name.clone()),
+                    derived_fields,
+                )?;
+                out.annotation_records.push(primary);
+                out.annotation_records.extend(reversed);
             }
         }
         if DERIVED_ONLY {
@@ -512,12 +545,24 @@ pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
         }
         if (bits & R_EMITTED_PROC_CURVE) != 0 {
             let id = brep_id!(format, ProceduralCurveId, "procedural_curve", record.index).into();
-            out.annotation_records.push(rows.row(
+            let reversed = ((bits & R_EMITTED_PROC_CURVE_REVERSED) != 0).then(|| {
+                brep_id!(
+                    format,
+                    ProceduralCurveId,
+                    "procedural_curve",
+                    brep_key!(record.index, ":reversed")
+                )
+                .into()
+            });
+            let (primary, reversed) = rows.row_pair(
                 record,
                 id,
+                reversed,
                 AnnotationTag::ProceduralCurve,
                 Vec::new(),
-            )?);
+            )?;
+            out.annotation_records.push(primary);
+            out.annotation_records.extend(reversed);
         }
     }
     if DERIVED_ONLY {

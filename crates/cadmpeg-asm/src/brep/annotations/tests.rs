@@ -5,8 +5,8 @@ use super::{
     AnnotationRecord, AnnotationSource,
 };
 use crate::brep::dense::{
-    IdCache, ReachableBits, RecordTableView, NONE_POS, R_COMPUTED_EDGE_RANGE, R_EMITTED_ENTITY,
-    R_EMITTED_UNKNOWN,
+    IdCache, ReachableBits, RecordTableView, NONE_POS, R_COMPUTED_EDGE_RANGE, R_CURVE,
+    R_CURVE_FORWARD_USE, R_CURVE_REVERSED_USE, R_EMITTED_ENTITY, R_EMITTED_UNKNOWN,
 };
 use crate::brep::{AsmBrep, Carriers};
 use crate::fast_hash::FastSet;
@@ -226,36 +226,49 @@ fn a_computed_range_and_a_computed_shape_state_derived_fields() {
     );
 }
 
-/// `cadir-v11.md` §3.2: a record that the source does not store has no
-/// provenance and is derived as a whole. A stored record keeps its provenance,
-/// also when the decoder computes its geometry.
+/// `cadir-v11.md` §3.2: where one source record gives two records that state
+/// the same value in two directions, both are read at that record and have its
+/// exactness. A curve used only reversed and the reversed copy have equal
+/// standing.
 #[test]
-fn the_reversed_copy_of_a_curve_has_no_source_record() {
+fn the_reversed_copy_of_a_curve_has_the_standing_of_its_record() {
     use crate::brep::DecodePurpose;
-    use crate::test_support::{
-        annotated_origin, cacheless_par_int_cur_record, with_service_context,
-    };
-    use cadmpeg_ir::Exactness;
+    use crate::test_support::{cacheless_par_int_cur_record, with_service_context};
+    use cadmpeg_ir::annotations::AnnotationBuilder;
+    use cadmpeg_ir::{Exactness, StreamName};
 
     const CURVE: &str = "f3d:brep:entity#17";
     const REVERSED: &str = "f3d:brep:entity#17:reversed";
 
-    let source = String::from_utf8(crate::brep::tests::CONE_WITH_POINT_APEX_SAT.to_vec())
+    let build_annotations = |brep: &AsmBrep| {
+        let mut annotations = AnnotationBuilder::new();
+        super::annotate(&mut annotations, &brep.annotation_records, |stream| {
+            StreamName::try_from(stream.to_owned()).expect("stream name")
+        })
+        .expect("annotations are admitted");
+        annotations.build()
+    };
+
+    let base = String::from_utf8(crate::brep::tests::CONE_WITH_POINT_APEX_SAT.to_vec())
         .expect("ASCII fixture")
         .replace("$15 0 $15 6.283185307179586", "$15 0 $15 1")
         .replace(
             "$16 1 $16 0 $12 $-1 forward",
             "$16 -1 $16 0 $12 $17 reversed",
         );
-    let source = source.as_bytes();
+    let only_reversed_text = base.replace(
+        "$15 0 $15 1 $10 $17 forward",
+        "$15 -1 $15 0 $10 $17 reversed",
+    );
+    let source = base.as_bytes();
     with_service_context(source, |ctx| {
         let parsed = crate::sat::parse(ctx, source).expect("synthetic SAT stream");
         let header = parsed.header.as_kernel_header();
-        let decoded = |records: &[Record]| {
+        let decode = |bytes: &[u8], records: &[Record], expected_curves: &[&str]| {
             let brep = crate::brep::decode_with_header(
                 ctx,
                 records,
-                source,
+                bytes,
                 Some(&header),
                 "stream",
                 crate::asm_format!("f3d"),
@@ -263,52 +276,210 @@ fn the_reversed_copy_of_a_curve_has_no_source_record() {
             )
             .expect("synthetic cone decodes");
             let curves: Vec<_> = brep.curves.iter().map(|curve| curve.id.as_str()).collect();
-            assert_eq!(curves, [REVERSED, CURVE]);
-            brep
+            assert_eq!(curves, expected_curves);
+            build_annotations(&brep)
         };
 
-        let stored = decoded(&parsed.records);
+        let stored = decode(source, &parsed.records, &[REVERSED, CURVE]);
+        assert!(stored.provenance.contains_key(CURVE));
         assert_eq!(
-            annotated_origin(&stored, CURVE),
-            (true, Exactness::ByteExact, false)
+            stored.provenance.get(REVERSED),
+            stored.provenance.get(CURVE)
         );
         assert_eq!(
-            annotated_origin(&stored, REVERSED),
-            (false, Exactness::Derived, false)
+            stored.exactness().get(REVERSED),
+            stored.exactness().get(CURVE)
+        );
+        let note = stored
+            .exactness()
+            .get(REVERSED)
+            .expect("ellipse directions are derived");
+        assert_eq!(note.entity(), Exactness::ByteExact);
+        assert!(!note.fields().contains_key("geometry"));
+
+        let only_reversed_bytes = only_reversed_text.as_bytes();
+        let only_reversed_parsed =
+            crate::sat::parse(ctx, only_reversed_bytes).expect("synthetic SAT stream");
+        let only_reversed = decode(only_reversed_bytes, &only_reversed_parsed.records, &[CURVE]);
+        assert_eq!(
+            only_reversed
+                .provenance
+                .get(CURVE)
+                .map(|p| (p.stream(), p.offset, &p.tag)),
+            stored.provenance.get(REVERSED).map(|p| {
+                (
+                    p.stream(),
+                    only_reversed_text
+                        .find("ellipse-curve")
+                        .map(cadmpeg_core::decode::u64_from_index),
+                    &p.tag,
+                )
+            })
+        );
+        assert_eq!(
+            only_reversed.exactness().get(CURVE),
+            stored.exactness().get(REVERSED)
         );
 
         let mut records = parsed.records.clone();
         records[17] = cacheless_par_int_cur_record(17);
-        let computed = decoded(&records);
+        let computed = decode(source, &records, &[REVERSED, CURVE]);
+        assert!(computed.provenance.contains_key(CURVE));
         assert_eq!(
-            annotated_origin(&computed, CURVE),
-            (true, Exactness::ByteExact, true)
+            computed.provenance.get(REVERSED),
+            computed.provenance.get(CURVE)
         );
         assert_eq!(
-            annotated_origin(&computed, REVERSED),
-            (false, Exactness::Derived, false)
+            computed.exactness().get(REVERSED),
+            computed.exactness().get(CURVE)
+        );
+        let computed_note = computed
+            .exactness()
+            .get(REVERSED)
+            .expect("computed curve marks geometry derived");
+        assert_eq!(computed_note.entity(), Exactness::ByteExact);
+        assert_eq!(
+            computed_note.fields().get("geometry").copied(),
+            Some(Exactness::Derived)
         );
     })
     .expect("fixture is within the service input limit");
 }
 
-/// `cadir-v11.md` §3.2: the construction of a reversed copy is built with it.
+/// `cadir-v11.md` §2.3 and §3.2: the reversed copy of a computed curve carries
+/// the `geometry: derived` field mark of its source record and stays outside
+/// vertex-tolerance widening.
 #[test]
-fn the_reversed_construction_of_a_helix_has_no_source_record() {
+fn the_reversed_copy_of_a_computed_curve_stays_outside_vertex_tolerance() {
+    use crate::brep::DecodePurpose;
+    use crate::test_support::{cacheless_par_int_cur_record, with_service_context};
+    use cadmpeg_core::decode::DecodePolicy;
+    use cadmpeg_ir::annotations::AnnotationBuilder;
+    use cadmpeg_ir::report::loss::decode::DecodeLossCode;
+    use cadmpeg_ir::{Exactness, StreamName};
+
+    const CURVE: &str = "f3d:brep:entity#17";
+    const REVERSED: &str = "f3d:brep:entity#17:reversed";
+    const VERTEX: &str = "f3d:brep:entity#16";
+
+    let source = String::from_utf8(crate::brep::tests::CONE_WITH_POINT_APEX_SAT.to_vec())
+        .expect("ASCII fixture")
+        .replace(
+            "$15 0 $15 6.283185307179586",
+            "$15 0 $15 1.5707963267948966",
+        )
+        .replace(
+            "$16 1 $16 0 $12 $-1 forward",
+            "$16 -1.5707963267948966 $16 0 $12 $17 reversed",
+        )
+        .replace("point $-1 -1 $-1 5 0 0 #", "point $-1 -1 $-1 1 0 0 #")
+        .replace("point $-1 -1 $-1 0 0 10 #", "point $-1 -1 $-1 1 0.05 0 #");
+    let source = source.as_bytes();
+    with_service_context(source, |ctx| {
+        let parsed = crate::sat::parse(ctx, source).expect("synthetic SAT stream");
+        let header = parsed.header.as_kernel_header();
+        let mut records = parsed.records.clone();
+        records[17] = cacheless_par_int_cur_record(17);
+        let brep = crate::brep::decode_with_header(
+            ctx,
+            &records,
+            source,
+            Some(&header),
+            "stream",
+            crate::asm_format!("f3d"),
+            DecodePurpose::Model,
+        )
+        .expect("synthetic cone decodes");
+        let mut ir = cadmpeg_ir::document::CadIr::empty();
+        let (_, remainder) =
+            crate::brep::transfer::transfer_typed(ctx, &mut ir, brep).expect("transfer into IR");
+        let mut builder = AnnotationBuilder::new();
+        super::annotate(&mut builder, &remainder.annotation_records, |stream| {
+            StreamName::try_from(stream.to_owned()).expect("stream name")
+        })
+        .expect("annotations are admitted");
+        let mut annotations = builder.build();
+        assert_eq!(
+            annotations
+                .exactness()
+                .get(REVERSED)
+                .and_then(|note| note.fields().get("geometry"))
+                .copied(),
+            Some(Exactness::Derived)
+        );
+        assert_eq!(
+            annotations.provenance.get(REVERSED),
+            annotations.provenance.get(CURVE)
+        );
+
+        let mut control_ir = ir.clone();
+        let mut control_builder = AnnotationBuilder::resume(annotations.clone());
+        control_builder.retain_exactness(|owner| owner != REVERSED);
+        let mut control_annotations = control_builder.build();
+
+        let widening = DecodeLossCode::VertexToleranceWidened.note("").code;
+        let losses = cadmpeg_ir::codec::vertex_tolerance::widen(
+            &mut ir,
+            &mut annotations,
+            &DecodePolicy::service(),
+        );
+        let vertex = ir
+            .geometry
+            .vertices
+            .iter()
+            .find(|v| v.id.as_str() == VERTEX)
+            .expect("reversed-edge vertex");
+        assert_eq!(vertex.tolerance, None);
+        assert!(
+            !losses.iter().any(|loss| loss.code == widening),
+            "{losses:?}"
+        );
+
+        let control_losses = cadmpeg_ir::codec::vertex_tolerance::widen(
+            &mut control_ir,
+            &mut control_annotations,
+            &DecodePolicy::service(),
+        );
+        let control_vertex = control_ir
+            .geometry
+            .vertices
+            .iter()
+            .find(|v| v.id.as_str() == VERTEX)
+            .expect("reversed-edge vertex");
+        let tol = control_vertex
+            .tolerance
+            .expect("unmarked reversed copy widens the gap")
+            .get();
+        assert!((tol - 0.05).abs() < 1e-9, "tol={tol}");
+        assert!(
+            control_losses.iter().any(|loss| loss.code == widening),
+            "{control_losses:?}"
+        );
+    })
+    .expect("fixture is within the service input limit");
+}
+
+/// `cadir-v11.md` §3.2: the reversed construction of a helix follows the
+/// construction of its source record.
+#[test]
+fn the_reversed_construction_of_a_helix_follows_the_construction_of_its_record() {
     use crate::brep::emit::emit_carrier_curve_dense;
     use crate::brep::ProceduralCurveSource;
+    use cadmpeg_ir::annotations::AnnotationBuilder;
     use cadmpeg_ir::geometry::CurveGeometry;
     use cadmpeg_ir::ids::ProceduralCurveId;
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::{Exactness, StreamName};
 
-    const COPY: [&str; 2] = [
-        "f3d:brep:procedural_curve#4:reversed",
-        "f3d:brep:entity#4:reversed",
-    ];
-    for (reversed, forward, built) in [
-        (true, true, &COPY[..]),
-        (true, false, &[]),
-        (false, true, &[]),
+    const PROC: &str = "f3d:brep:procedural_curve#4";
+    const PROC_REV: &str = "f3d:brep:procedural_curve#4:reversed";
+    const ENTITY: &str = "f3d:brep:entity#4";
+    const ENTITY_REV: &str = "f3d:brep:entity#4:reversed";
+
+    for (reversed, forward, expect_rev) in [
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
     ] {
         let helix = crate::nurbs::proc_curve::HelixDefinition {
             angle_range: [0.25, 1.5],
@@ -323,7 +494,7 @@ fn the_reversed_construction_of_a_helix_has_no_source_record() {
         carriers.curve_geo.insert(
             4,
             CurveGeometry::Procedural {
-                construction: ProceduralCurveId::mint("f3d:brep:procedural_curve#4").unwrap(),
+                construction: ProceduralCurveId::mint(PROC).unwrap(),
                 cache: None,
             },
         );
@@ -333,28 +504,176 @@ fn the_reversed_construction_of_a_helix_has_no_source_record() {
                 helix.into_definition().expect("the helix is admitted"),
             )),
         );
+        let records = [Record {
+            index: 4,
+            name: "intcurve-curve".into(),
+            tokens: Vec::new().into(),
+            offset: 4321,
+            len: 0,
+        }];
         let mut out = AsmBrep::default();
-        emit_carrier_curve_dense(
+        let (out_idx, emitted_proc) = emit_carrier_curve_dense(
             &mut out,
             4,
-            CurveId::mint("f3d:brep:entity#4").unwrap(),
+            CurveId::mint(ENTITY).unwrap(),
             &mut carriers,
             reversed,
             forward,
             crate::asm_format!("f3d"),
         )
         .expect("the helix is emitted");
-        assert!(out
-            .annotation_records
-            .iter()
-            .all(|row| row.source.is_none()));
-        let rows: Vec<_> = out
-            .annotation_records
-            .iter()
-            .map(|row| row.id.as_str())
-            .collect();
-        assert_eq!(rows, built, "{reversed} {forward}");
+        assert!(out.annotation_records.is_empty());
+
+        let mut bits = emitted_proc | R_CURVE;
+        if out_idx.is_some() {
+            bits |= R_EMITTED_ENTITY;
+        }
+        if reversed {
+            bits |= R_CURVE_REVERSED_USE;
+        }
+        if forward {
+            bits |= R_CURVE_FORWARD_USE;
+        }
+        crate::test_support::with_service_context(&[], |ctx| {
+            emit(
+                ctx,
+                &mut out,
+                &records,
+                (&[bits], &[out_idx.unwrap_or(NONE_POS)]),
+                &carriers,
+                "source",
+                crate::asm_format!("f3d"),
+            )
+        })
+        .unwrap()
+        .unwrap();
+
+        let mut builder = AnnotationBuilder::new();
+        super::annotate(&mut builder, &out.annotation_records, |stream| {
+            StreamName::try_from(stream.to_owned()).expect("stream name")
+        })
+        .expect("annotations are admitted");
+        let annotations = builder.build();
+        let proc_prov = annotations.provenance.get(PROC).expect("helix row");
+        assert_eq!(proc_prov.offset, Some(4321));
+        assert_eq!(proc_prov.tag.as_deref(), Some("procedural_curve"));
+        assert!(!annotations.exactness().contains_key(PROC));
+        if expect_rev {
+            assert_eq!(annotations.provenance.get(PROC_REV), Some(proc_prov));
+            assert_eq!(
+                annotations
+                    .exactness()
+                    .get(PROC_REV)
+                    .map(cadmpeg_ir::ExactnessNote::entity),
+                None
+            );
+            assert_eq!(
+                annotations.provenance.get(ENTITY_REV),
+                annotations.provenance.get(ENTITY)
+            );
+            assert_eq!(
+                annotations.exactness().get(ENTITY_REV),
+                annotations.exactness().get(ENTITY)
+            );
+        } else {
+            assert!(!annotations.provenance.contains_key(PROC_REV));
+            assert!(!annotations.exactness().contains_key(PROC_REV));
+            assert!(!annotations.provenance.contains_key(ENTITY_REV));
+            assert_eq!(
+                annotations
+                    .exactness()
+                    .get(ENTITY_REV)
+                    .map(cadmpeg_ir::ExactnessNote::entity),
+                None
+            );
+        }
+        assert_ne!(
+            annotations
+                .exactness()
+                .get(PROC_REV)
+                .map(cadmpeg_ir::ExactnessNote::entity),
+            Some(Exactness::Derived)
+        );
     }
+}
+
+#[test]
+fn derived_only_emits_reversed_copy_only_when_record_has_derived_fields() {
+    use cadmpeg_ir::geometry::{analytic::LineCurve, Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let records = [
+        (0, "straight-curve", 10),
+        (1, "intcurve-curve", 20),
+        (2, "intcurve-curve", 30),
+    ]
+    .map(|(index, name, offset)| Record {
+        index,
+        name: name.into(),
+        tokens: Vec::new().into(),
+        offset,
+        len: 0,
+    });
+    let both = R_EMITTED_ENTITY | R_CURVE | R_CURVE_FORWARD_USE | R_CURVE_REVERSED_USE;
+    let carriers = Carriers {
+        computed_shapes: [2].into_iter().collect(),
+        ..Carriers::default()
+    };
+    let line = Curve::new(
+        CurveId::mint("f3d:brep:entity#0").unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        )),
+    );
+    let mut out = AsmBrep {
+        curves: vec![line],
+        ..AsmBrep::default()
+    };
+    let view = RecordTableView::new(None, &records).unwrap();
+    let mut reach = ReachableBits::new(&view, true);
+    for pos in 0..records.len() {
+        reach.insert(pos, both);
+    }
+    crate::test_support::with_service_context(&[], |ctx| {
+        emit_annotation_records_dense::<true>(
+            ctx,
+            &mut out,
+            &records,
+            &AnnotationDenseInputs {
+                view: &view,
+                reach: &reach,
+                carriers: &carriers,
+                carrier_out_idx: &[0, NONE_POS, NONE_POS],
+                extended_pcurves: &FastSet::default(),
+                stream: "source",
+                format: crate::asm_format!("f3d"),
+            },
+            &mut IdCache::new(crate::asm_format!("f3d"), &view),
+        )
+    })
+    .unwrap()
+    .unwrap();
+    let rows: Vec<_> = out
+        .annotation_records
+        .iter()
+        .map(|row| {
+            let src = source(row);
+            (row.id.as_str(), src.offset, &src.derived_fields[..])
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("f3d:brep:entity#0", 10, &["geometry.value.direction"][..]),
+            (
+                "f3d:brep:entity#0:reversed",
+                10,
+                &["geometry.value.direction"][..]
+            ),
+            ("f3d:brep:entity#2", 30, &["geometry"][..]),
+            ("f3d:brep:entity#2:reversed", 30, &["geometry"][..]),
+        ]
+    );
 }
 
 #[test]
