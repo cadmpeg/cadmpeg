@@ -95,7 +95,7 @@ fn repeated_and_conflicting_element_ids_decode_once_with_a_loss() {
             count(
                 &report,
                 "onshape/assembly.record-repeated",
-                "element id repeats",
+                "element id repeats at position ",
                 Charge::Note
             ),
             1,

@@ -95,7 +95,9 @@ impl<'a> Index<'a> {
                         report.push_coded(
                             &key(entry.key()),
                             OnshapeLossCode::AssemblyRecordRepeated,
-                            "occurrence path repeats with the same placement; retained the first placement",
+                            format!(
+                                "occurrence path repeats at {definition_path}#/rootAssembly/occurrences/{position} with the same placement; retained the first placement"
+                            ),
                         );
                     }
                     Entry::Occupied(entry) => {
@@ -103,7 +105,9 @@ impl<'a> Index<'a> {
                             &format!("{definition_path}#/rootAssembly/occurrences/{position}"),
                             &key(entry.key()),
                             (Cause::Unreadable, OnshapeLossCode::AssemblyRecordRepeated),
-                            "occurrence path repeats with a different placement; retained the first placement",
+                            format!(
+                                "occurrence path repeats at {definition_path}#/rootAssembly/occurrences/{position} with a different placement; retained the first placement"
+                            ),
                         );
                     }
                     Entry::Vacant(entry) => {

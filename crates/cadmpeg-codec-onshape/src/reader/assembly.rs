@@ -109,9 +109,13 @@ pub(super) fn read<'a>(
                     eid,
                     OnshapeLossCode::AssemblyRecordRepeated,
                     if elements.get(first) == Some(element) {
-                        "element id repeats with the same content; retained the first declaration"
+                        format!(
+                            "element id repeats at position {position} (first at {first}) with the same content; retained the first declaration"
+                        )
                     } else {
-                        "element id repeats with different content; retained the first declaration"
+                        format!(
+                            "element id repeats at position {position} (first at {first}) with different content; retained the first declaration"
+                        )
                     },
                 );
                 continue;
@@ -972,7 +976,7 @@ impl<'a> Structure<'a, '_> {
                 &[]
             }
         };
-        let mut kept = BTreeMap::<&str, &Value>::new();
+        let mut kept = BTreeMap::<&str, (usize, &Value)>::new();
         for (position, instance) in instances.iter().enumerate() {
             if self.count >= ROWS {
                 self.report.push_coded(
@@ -1005,19 +1009,23 @@ impl<'a> Structure<'a, '_> {
             };
             let mut child = path.to_vec();
             child.push(native.to_owned());
-            if let Some(&first) = kept.get(native) {
+            if let Some(&(first_position, first)) = kept.get(native) {
                 if first == instance {
                     self.report.push_coded(
                         &key(&child),
                         OnshapeLossCode::AssemblyRecordRepeated,
-                        "instance path repeats with the same content; retained the first instance",
+                        format!(
+                            "instance path repeats at {record} (first at {source}/instances/{first_position}) with the same content; retained the first instance"
+                        ),
                     );
                 } else {
                     self.report.give_up_as(
                         &record,
                         &key(&child),
                         (Cause::Unreadable, OnshapeLossCode::AssemblyRecordRepeated),
-                        "instance path repeats with different content; retained the first instance",
+                        format!(
+                            "instance path repeats at {record} (first at {source}/instances/{first_position}) with different content; retained the first instance"
+                        ),
                     );
                 }
                 continue;
@@ -1025,7 +1033,7 @@ impl<'a> Structure<'a, '_> {
             match self.instance(instance, native, &child, parent, suppressed) {
                 Ok(occurrence) => {
                     product.occurrences.push(occurrence);
-                    kept.insert(native, instance);
+                    kept.insert(native, (position, instance));
                     self.given_up.remove(&child);
                 }
                 Err(Error::Decode(reason)) => {

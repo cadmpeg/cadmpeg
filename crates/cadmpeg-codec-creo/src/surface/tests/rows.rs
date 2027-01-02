@@ -59,6 +59,8 @@ fn decode_reports_rows_that_share_one_surface_id() {
         .collect();
     assert_eq!(repeated.len(), 1);
     assert!(repeated[0].message.contains("has 2 rows"));
+    assert!(repeated[0].message.contains("id 7 at byte 12"));
+    assert!(repeated[0].message.contains("id 7 at byte 20"));
 }
 
 #[test]

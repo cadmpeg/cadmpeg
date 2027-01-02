@@ -476,3 +476,43 @@ fn oversized_arithmetic_packet_emits_arithmetic_lane_bounded_loss() {
     ));
     assert!(has_loss(&decoded, JtLossCode::GeometryShapeLodUndecoded));
 }
+
+#[test]
+fn missing_child_and_duplicate_lsg_object_ids_are_reported() {
+    let mut lsg = Vec::new();
+    let root = jt9_group_node(0, &[], &[99]);
+    let first = jt9_group_node(0, &[], &[]);
+    let second = jt9_group_node(0, &[], &[]);
+    push_element(&mut lsg, GROUP_NODE_TYPE, 1, 1, &root);
+    push_element(&mut lsg, GROUP_NODE_TYPE, 1, 7, &first);
+    push_element(&mut lsg, GROUP_NODE_TYPE, 1, 7, &second);
+    push_end_marker(&mut lsg);
+    encode_property_table(&mut lsg, &[], &[]);
+
+    let doc = build_jt_document(
+        "Version 9.5 JT",
+        ByteOrder::Little,
+        LSG_GUID,
+        &[RawSegment {
+            segment_id: LSG_GUID,
+            segment_type: 1,
+            payload: zlib_envelope(&lsg),
+        }],
+        false,
+    );
+    let decoded = decode_bytes(&doc);
+    let notes: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|note| note.code.to_string() == JtLossCode::SceneLsgMalformed.full_code())
+        .map(|note| note.message.as_str())
+        .collect();
+    assert!(notes.iter().any(|m| m.contains("99")), "{notes:?}");
+    assert!(
+        notes
+            .iter()
+            .any(|m| m.contains("node #7") && m.contains("at bytes")),
+        "{notes:?}"
+    );
+}

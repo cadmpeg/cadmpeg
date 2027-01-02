@@ -109,14 +109,18 @@ pub(super) fn project(
                             &mut notes,
                             native,
                             OnshapeLossCode::MateUnsupported,
-                            "mate identity repeats with the same content; retained the first joint",
+                            format!(
+                                "mate identity repeats at {source}/features/{position} with the same content; retained the first joint"
+                            ),
                         )?;
                     } else {
                         structure.report.give_up_as(
                             &format!("{source}/features/{position}"),
                             native,
                             (Cause::Unreadable, OnshapeLossCode::AssemblyRecordRepeated),
-                            "mate identity repeats with different content; retained the first joint",
+                            format!(
+                                "mate identity repeats at {source}/features/{position} with different content; retained the first joint"
+                            ),
                         );
                     }
                     continue;

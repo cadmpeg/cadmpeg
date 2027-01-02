@@ -619,6 +619,10 @@ fn emit_stream_model(
                     parent_edges.insert((parent_name.to_owned(), node.name.clone()));
                     pid.clone()
                 } else {
+                    losses.push(U3dLossCode::OccurrenceAssociationUnresolved.note(format!(
+                        "node `{}` references missing parent `{parent_name}`; attached to root",
+                        node.name
+                    )));
                     root_id.clone()
                 };
 

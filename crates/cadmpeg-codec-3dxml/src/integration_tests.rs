@@ -886,3 +886,25 @@ fn refuses_wrong_format_inputs() {
         ));
     }
 }
+
+#[test]
+fn duplicate_product_reference_id_is_reported() {
+    let model = br#"<?xml version="1.0" encoding="utf-8" ?>
+<Model_3dxml xmlns="http://www.3ds.com/xsd/3DXML" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<ProductStructure root="1">
+		<Reference3D xsi:type="Reference3DType" id="1" name="Root"/>
+		<Reference3D xsi:type="Reference3DType" id="2" name="First"/>
+		<Reference3D xsi:type="Reference3DType" id="2" name="Second"/>
+	</ProductStructure>
+</Model_3dxml>"#;
+    let bytes = stored_archive(&[
+        ("Manifest.xml", MINIMAL_MANIFEST),
+        ("Assembly.3dxml", model),
+    ]);
+    let result = decode_with_depth(&bytes, DecodeDepth::Design);
+    assert!(result.report().losses.iter().any(|loss| {
+        ThreeDxmlLossCode::ProductStructureIncomplete.matches(loss)
+            && loss.message.contains("product reference `2`")
+            && loss.message.contains("index 2")
+    }));
+}

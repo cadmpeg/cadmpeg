@@ -435,6 +435,7 @@ fn decode_document(
     let mut undecoded_elements = 0usize;
     let mut invalid_transforms = 0usize;
     let mut invalid_materials = 0usize;
+    let mut duplicate_elements = Vec::<(&'static str, u32, usize, usize)>::new();
 
     for element in &lsg_elements {
         let body = &lsg_bytes[element.body.clone()];
@@ -446,13 +447,22 @@ fn decode_document(
                     parse_jt9_geometric_transform_body(body)
                 };
                 if let Some((state_flags, _, _, matrix)) = parsed {
-                    transforms.insert(
-                        element.object_id,
-                        ParsedTransformAttr {
-                            state_flags,
-                            matrix,
-                        },
-                    );
+                    match transforms.entry(element.object_id) {
+                        std::collections::hash_map::Entry::Vacant(slot) => {
+                            slot.insert(ParsedTransformAttr {
+                                state_flags,
+                                matrix,
+                            });
+                        }
+                        std::collections::hash_map::Entry::Occupied(_) => {
+                            duplicate_elements.push((
+                                "transform",
+                                element.object_id,
+                                element.body.start,
+                                element.body.end,
+                            ));
+                        }
+                    }
                 } else {
                     invalid_transforms = invalid_transforms.checked_add(1).ok_or_else(|| {
                         CodecError::malformed("JT invalid transform counter overflow")
@@ -467,16 +477,25 @@ fn decode_document(
                 if let Some((state_flags, field_inhibit_flags, version, data_flags, colors, _)) =
                     parsed
                 {
-                    materials.insert(
-                        element.object_id,
-                        ParsedMaterialAttr {
-                            state_flags,
-                            field_inhibit_flags,
-                            version,
-                            data_flags,
-                            diffuse: colors[1],
-                        },
-                    );
+                    match materials.entry(element.object_id) {
+                        std::collections::hash_map::Entry::Vacant(slot) => {
+                            slot.insert(ParsedMaterialAttr {
+                                state_flags,
+                                field_inhibit_flags,
+                                version,
+                                data_flags,
+                                diffuse: colors[1],
+                            });
+                        }
+                        std::collections::hash_map::Entry::Occupied(_) => {
+                            duplicate_elements.push((
+                                "material",
+                                element.object_id,
+                                element.body.start,
+                                element.body.end,
+                            ));
+                        }
+                    }
                 } else {
                     invalid_materials = invalid_materials.checked_add(1).ok_or_else(|| {
                         CodecError::malformed("JT invalid material counter overflow")
@@ -496,12 +515,35 @@ fn decode_document(
             continue;
         }
         if let Some(node) = parse_lsg_node(ctx, element, body, header.version.major())? {
-            nodes.insert(node.object_id, node);
+            match nodes.entry(node.object_id) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert(node);
+                }
+                std::collections::btree_map::Entry::Occupied(_) => {
+                    duplicate_elements.push((
+                        "node",
+                        node.object_id,
+                        element.body.start,
+                        element.body.end,
+                    ));
+                }
+            }
         } else {
             undecoded_elements = undecoded_elements
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("JT undecoded element counter overflow"))?;
         }
+    }
+
+    if !duplicate_elements.is_empty() {
+        let details = duplicate_elements
+            .iter()
+            .map(|(kind, id, start, end)| format!("{kind} #{id} at bytes {start}..{end}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        losses.push(JtLossCode::SceneLsgMalformed.note(format!(
+            "Kept the first copy and omitted duplicate JT LSG element(s): {details}."
+        )));
     }
 
     if invalid_transforms > 0 {
@@ -592,6 +634,7 @@ fn decode_document(
         external_partitions: 0,
         undecoded_shapes: 0,
         emitted_tessellations: 0,
+        missing_node_ids: BTreeSet::new(),
     };
 
     for root_id in root_ids {
@@ -606,6 +649,7 @@ fn decode_document(
     let undecoded_shapes = walk_ctx.undecoded_shapes;
     let arithmetic_bounded = walk_ctx.work_bound.reached();
     let emitted_tessellations = walk_ctx.emitted_tessellations;
+    let missing_node_ids = walk_ctx.missing_node_ids;
 
     if root_def.occurrences.is_empty() {
         root_def.kind = Some(ProductDefinitionKind::Part);
@@ -650,6 +694,16 @@ fn decode_document(
             "Decoded {emitted_tessellations} tessellated mesh(es) without exact B-rep solids."
         )));
     }
+    if !missing_node_ids.is_empty() {
+        let missing = missing_node_ids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        losses.push(JtLossCode::SceneLsgMalformed.note(format!(
+            "Logical scene graph references missing child object id(s): {missing}."
+        )));
+    }
 
     Ok(())
 }
@@ -678,6 +732,7 @@ struct SceneWalkContext<'a, 'ctx> {
     external_partitions: usize,
     undecoded_shapes: usize,
     emitted_tessellations: usize,
+    missing_node_ids: BTreeSet<u32>,
 }
 
 impl SceneWalkContext<'_, '_> {
@@ -693,6 +748,7 @@ impl SceneWalkContext<'_, '_> {
             return Ok(());
         }
         let Some(node) = self.nodes.get(&object_id) else {
+            self.missing_node_ids.insert(object_id);
             return Ok(());
         };
         if node.flags & 1 != 0 {

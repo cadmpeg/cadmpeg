@@ -1637,8 +1637,14 @@ pub(crate) fn charge_packed_row_readings(
                 ))
             }
             surface::KeptRowReading::Neither => {
+                let details = reading
+                    .repeated
+                    .iter()
+                    .map(|(id, offset)| format!("id {id} at byte {offset}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 crate::loss::CreoLossCode::SurfaceRowRepeated.note(format!(
-                    "{place} has {} rows that repeat the surface identifier of another row; none of them is kept",
+                    "{place} has {} rows that repeat the surface identifier of another row ({details}); none of them is kept",
                     reading.replaced
                 ))
             }

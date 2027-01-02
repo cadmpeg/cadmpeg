@@ -67,10 +67,24 @@ pub fn plan_brep_file(
             "BREP export writes {occurrence}, which states no placement, at the origin of its owner"
         )));
     }
+    let mut omitted_hidden = BTreeSet::new();
     let placed = placed
         .into_iter()
-        .filter(|(id, _)| display.is_shown(id))
+        .filter(|(id, _)| {
+            if display.is_shown(id) {
+                true
+            } else {
+                omitted_hidden.insert(id.clone());
+                false
+            }
+        })
         .collect::<Vec<_>>();
+    for id in omitted_hidden {
+        losses.push(
+            FreecadLossCode::WriterRecordOmitted
+                .note(format!("BREP export omits {id}: the body is hidden")),
+        );
+    }
     let recovered = recover_edge_curves(&complete, ctx)?;
     losses.extend(recovered.sampled.losses(
         |text| FreecadLossCode::EdgePcurveAgreementSampled.note(text),
@@ -144,4 +158,28 @@ pub fn plan_brep_file(
     );
     body.losses = losses;
     Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::codec::write::EncodeInput;
+
+    use super::plan_brep_file;
+    use crate::loss::FreecadLossCode;
+
+    #[test]
+    fn hidden_body_omission_names_its_id() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let body_id = ir.geometry.bodies[0].id.clone();
+        ir.geometry.bodies[0].visible = Some(false);
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
+        let export = plan_brep_file(&ctx, EncodeInput::new(&ir)).expect("export");
+        assert!(export.losses.iter().any(|note| {
+            FreecadLossCode::WriterRecordOmitted.matches(note)
+                && note.message.contains(body_id.as_str())
+        }));
+    }
 }

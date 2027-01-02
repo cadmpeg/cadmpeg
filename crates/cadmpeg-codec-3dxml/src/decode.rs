@@ -296,6 +296,7 @@ impl ArchiveMemberCounts {
 struct ProductStructureStats {
     dangling_links: u64,
     cyclic_links: u64,
+    duplicate_refs: Vec<(String, usize)>,
 }
 
 #[derive(Debug, Default)]
@@ -760,8 +761,12 @@ fn build_product_structure(
     // Deduplicate product references by XML id, preserving document order.
     let mut unique_refs = Vec::new();
     let mut id_to_index: BTreeMap<&str, usize> = BTreeMap::new();
-    for product in &inventory.product_refs {
-        if !id_to_index.contains_key(product.id.as_str()) {
+    for (position, product) in inventory.product_refs.iter().enumerate() {
+        if id_to_index.contains_key(product.id.as_str()) {
+            stats
+                .duplicate_refs
+                .push((format!("product reference `{}`", product.id), position));
+        } else {
             let idx = unique_refs.len();
             id_to_index.insert(product.id.as_str(), idx);
             unique_refs.push(product);
@@ -786,11 +791,16 @@ fn build_product_structure(
         .unwrap_or(0);
 
     // Map representation references attached to each product reference.
-    let rep_by_id: BTreeMap<&str, &RepRefRecord> = inventory
-        .rep_refs
-        .iter()
-        .map(|rep| (rep.id.as_str(), rep))
-        .collect();
+    let mut rep_by_id: BTreeMap<&str, &RepRefRecord> = BTreeMap::new();
+    for (position, rep) in inventory.rep_refs.iter().enumerate() {
+        if rep_by_id.contains_key(rep.id.as_str()) {
+            stats
+                .duplicate_refs
+                .push((format!("representation reference `{}`", rep.id), position));
+        } else {
+            rep_by_id.insert(rep.id.as_str(), rep);
+        }
+    }
     let mut reps_by_owner: BTreeMap<&str, Vec<&RepRefRecord>> = BTreeMap::new();
     for inst_rep in &inventory.rep_instances {
         if let (Some(owner), Some(target)) = (
@@ -993,11 +1003,10 @@ fn lower_representations(
         return Ok(stats);
     };
 
-    let rep_by_id: BTreeMap<&str, &RepRefRecord> = inventory
-        .rep_refs
-        .iter()
-        .map(|rep| (rep.id.as_str(), rep))
-        .collect();
+    let mut rep_by_id: BTreeMap<&str, &RepRefRecord> = BTreeMap::new();
+    for rep in &inventory.rep_refs {
+        rep_by_id.entry(rep.id.as_str()).or_insert(rep);
+    }
 
     // Group rep references by owning ProductDefinition index.
     let mut rep_assignments: Vec<(usize, &RepRefRecord)> = Vec::new();
@@ -1567,6 +1576,17 @@ fn emit_losses(
         losses.push(ThreeDxmlLossCode::ProductStructureIncomplete.note(format!(
             "product structure graph required recovery or capping ({} dangling link(s), {} cyclic/root-targeting link(s), {malformed_matrices} malformed RelativeMatrix value(s), capped={structure_capped})",
             structure_stats.dangling_links, structure_stats.cyclic_links
+        )));
+    }
+    if !structure_stats.duplicate_refs.is_empty() {
+        let details = structure_stats
+            .duplicate_refs
+            .iter()
+            .map(|(what, position)| format!("{what} at index {position}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        losses.push(ThreeDxmlLossCode::ProductStructureIncomplete.note(format!(
+            "kept the first declaration and omitted duplicate product structure record(s): {details}"
         )));
     }
 

@@ -807,3 +807,20 @@ fn compares_two_occurrence_review_pdf_by_explicit_ids_revision_and_refuses_reatt
 
     ctx.finish_session().unwrap();
 }
+
+#[test]
+fn node_with_missing_parent_attaches_to_root_and_reports_loss() {
+    let identity = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+    let node = crate::test_support::build_group_node("Orphan", "NoSuchParent", identity);
+    let bytes = build_u3d_file(0, None, &[], &[node], &[]);
+    let decoded = U3dCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("decode succeeds");
+    assert!(decoded.report().losses.iter().any(|n| {
+        U3dLossCode::OccurrenceAssociationUnresolved.matches(n)
+            && n.message.contains("Orphan")
+            && n.message.contains("NoSuchParent")
+    }));
+}

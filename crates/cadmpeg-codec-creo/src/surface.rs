@@ -3125,6 +3125,8 @@ pub(crate) struct PackedRowReading {
     pub(crate) frame_start: Option<usize>,
     pub(crate) kept: KeptRowReading,
     pub(crate) replaced: usize,
+    /// `(id, byte_offset)` of every row withheld by [`KeptRowReading::Neither`].
+    pub(crate) repeated: Vec<(u32, usize)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3173,6 +3175,7 @@ fn framed_rows(
                 frame_start: Some(frame.span.start),
                 kept,
                 replaced,
+                repeated: Vec::new(),
             });
         }
     }
@@ -3338,18 +3341,33 @@ fn rows_and_packed_readings(
                 frame_start,
                 kept,
                 replaced,
+                repeated: Vec::new(),
             })
     };
     let replaced = other_rows
         .iter()
         .filter(|row| !kept_rows.contains(row) && !repeated.contains(row))
         .collect();
-    let repeated = repeated
+    let mut repeated_by_frame = BTreeMap::<Option<usize>, Vec<(u32, usize)>>::new();
+    for row in repeated
         .iter()
         .filter(|row| boundary_types.contains(&row.boundary_type))
-        .collect();
+    {
+        repeated_by_frame
+            .entry(readings.frame_of(row))
+            .or_default()
+            .push((row.id, row.offset));
+    }
+    let repeated_readings = repeated_by_frame
+        .into_iter()
+        .map(|(frame_start, repeated)| PackedRowReading {
+            frame_start,
+            kept: KeptRowReading::Neither,
+            replaced: repeated.len(),
+            repeated,
+        });
     let readings = per_frame(replaced, kept)
-        .chain(per_frame(repeated, KeptRowReading::Neither))
+        .chain(repeated_readings)
         .chain(overfull)
         .collect();
     (kept_rows, readings)
