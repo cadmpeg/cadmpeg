@@ -25,6 +25,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, OrderedSelection, PickTarget, Picked, PrincipalEntity, Witness,
 };
 use cadmpeg_ir::design::sketch_measure::Straight;
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
@@ -888,8 +889,8 @@ pub(super) fn point_operand(
         }
         ProjectedCurve2d::Spline(spline) => {
             let kind = match selector {
-                super::SEL_START => PointKind::Start,
-                super::SEL_END => PointKind::End,
+                super::SEL_START => PointKind::Curve(CurvePoint::Start),
+                super::SEL_END => PointKind::Curve(CurvePoint::End),
                 super::SEL_MIDPOINT => PointKind::Midpoint,
                 _ => return None,
             };

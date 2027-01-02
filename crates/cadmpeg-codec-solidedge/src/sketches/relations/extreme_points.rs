@@ -9,6 +9,7 @@ use std::f64::consts::PI;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, Planar, PlanarCurve, SketchRelation};
 use cadmpeg_ir::design::sketch_measure::Straight;
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use cadmpeg_ir::numeric::planar::segment::{angle_in_sweep, counterclockwise_sweep};
 
 use super::operands::{Form, PointPair};
@@ -117,9 +118,9 @@ pub(super) fn project_shared(
     if !on_arc {
         return Ok(Some(MemberOutcome::Unread(OFF_ARC)));
     }
-    let Some(center) = rctx
-        .keypoints
-        .plan_canonical(rctx.sketch, member, PointKind::Center)
+    let Some(center) =
+        rctx.keypoints
+            .plan_canonical(rctx.sketch, member, PointKind::Curve(CurvePoint::Center))
     else {
         return Ok(None);
     };
