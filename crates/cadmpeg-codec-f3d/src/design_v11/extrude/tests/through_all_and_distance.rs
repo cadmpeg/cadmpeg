@@ -2,6 +2,7 @@
 //! A first side through all and a second side of a stored distance.
 
 use super::*;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeSideControls;
 
 const FORM: Form = Form {
     extent: DesignExtrudeExtent::TwoSidedThroughAllDistance,
@@ -27,6 +28,45 @@ fn the_distance_ends_the_second_side_against_the_profile_normal() {
             limits(&stated),
             (&Limit::Amount(amount), &Limit::ThroughAll),
             "{against} {back}"
+        );
+    }
+}
+
+#[test]
+fn a_negative_first_distance_starts_the_through_all_side_with_a_loss() {
+    const ASSUMED: F3dLossCode = F3dLossCode::FeatureExtrudeSideControlAssumed;
+    let form = to(DesignExtrudeExtent::TwoSidedDistanceThroughAll);
+    let ahead = length(document(form), "AlongDistance", 6.0).stated();
+    assert!(!charged(&ahead, ASSUMED), "{:?}", ahead.losses);
+    let stated = length(document(form), "AlongDistance", -6.0).stated();
+    assert!(charged(&stated, ASSUMED), "{:?}", stated.losses);
+    assert_eq!(reversed(&stated), Some(true));
+    assert_eq!(
+        limits(&stated),
+        (&Limit::Amount(parameter(0)), &Limit::ThroughAll)
+    );
+}
+
+/// With a control prefix the second side goes through all against the first side,
+/// wherever this one ends.
+#[test]
+fn a_control_prefix_keeps_the_through_all_side_opposite_the_first_distance() {
+    for (along, turned, amount) in [(-6.0, true, negated(0)), (6.0, false, parameter(0))] {
+        let form = to(DesignExtrudeExtent::TwoSidedDistanceThroughAll);
+        let mut document = length(document(form), "AlongDistance", along);
+        document.records.design_parameter_scopes[0]
+            .extrude_mut()
+            .unwrap()
+            .extrude_side_controls = Some(DesignExtrudeSideControls {
+            second_prefix: 1,
+            ..DesignExtrudeSideControls::default()
+        });
+        let stated = document.stated();
+        assert_eq!(reversed(&stated), Some(turned));
+        assert_eq!(
+            limits(&stated),
+            (&Limit::ThroughAll, &Limit::Amount(amount)),
+            "{along}"
         );
     }
 }

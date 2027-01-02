@@ -165,6 +165,8 @@ pub(crate) struct LimitGroups<'a> {
     /// The one termination group, where it belongs to the second side and the
     /// first side names no target (DR-360).
     pub(crate) second_alone: Option<&'a DesignConstructionOperandGroup>,
+    /// The control prefix of the second side.
+    pub(crate) second_prefix: u16,
 }
 
 pub(crate) fn profile_and_bodies_read<'a>(
@@ -294,6 +296,9 @@ impl<'a> LimitGroups<'a> {
             ends,
             start_absent,
             second_alone,
+            second_prefix: scope
+                .extrude_side_controls()
+                .map_or(0, |controls| controls.second_prefix),
         }
     }
 
@@ -533,6 +538,17 @@ impl<'a, P> StoredSides<'a, P> {
                 between(by_distance, StoredEnd::Origin, along(), Sides::One)
             }
             Some(Form::TwoSidedDistance) => Self::two_distances(numbers, stored),
+            // The second side is read as through all against the profile normal, so a
+            // distance on its side is where the travel starts (DR-4208). With a control
+            // prefix it goes through all against the first side.
+            Some(Form::TwoSidedDistanceThroughAll) if sign < 0.0 && limits.second_prefix == 0 => {
+                let start = StoredEnd::Distance {
+                    number: numbers.along.as_ref(),
+                    sign: 1.0,
+                    side: 0,
+                };
+                between(by_distance, start, through, Sides::Same)
+            }
             Some(Form::TwoSidedDistanceThroughAll) => {
                 between(by_distance, through, along(), Sides::Two)
             }
@@ -774,12 +790,16 @@ pub(crate) fn read<'a>(
             Sides::Second | Sides::Ahead { .. } => TravelSides::Unread,
             Sides::Same => {
                 let near = near.distance().map_or(0.0, |distance| -distance);
-                start = match (start, reversed) {
-                    (TravelStart::ProfilePlane, Some(reversed)) => {
-                        TravelStart::Offset(if reversed { -near } else { near })
-                    }
-                    _ => TravelStart::Unread,
+                let plane = match start {
+                    TravelStart::ProfilePlane => Some(0.0),
+                    TravelStart::Offset(offset) => Some(offset),
+                    _ => None,
                 };
+                start = plane
+                    .zip(reversed)
+                    .map_or(TravelStart::Unread, |(plane, reversed)| {
+                        TravelStart::Offset(plane + if reversed { -near } else { near })
+                    });
                 let drafted = drafted(0)
                     .zip(drafted(1))
                     .map(|(first, second)| first || second);

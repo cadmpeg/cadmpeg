@@ -778,6 +778,20 @@ fn extent(
     let mut stored = StoredSides::read(prologue, measures, faces);
     let assumed = target_side::settle(&mut stored, prologue, measures, faces, source);
     let StoredSides { reversed, extent } = stored;
+    if prologue.extent() == Some(DesignExtrudeExtent::TwoSidedDistanceThroughAll)
+        && matches!(
+            extent,
+            StoredExtent::Between {
+                sides: Sides::Same,
+                ..
+            }
+        )
+    {
+        losses.push(F3dLossCode::FeatureExtrudeSideControlAssumed.note(format!(
+            "Extrude {} assumes that its second side goes through all against the profile normal, so that its negative first distance is where the travel starts (DR-4208).",
+            source.feature
+        )).with_entity(source.feature.as_str()));
+    }
     let last = match extent {
         StoredExtent::Between {
             end: StoredEnd::Target { side, .. },
