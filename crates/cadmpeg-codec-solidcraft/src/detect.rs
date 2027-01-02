@@ -28,6 +28,7 @@ fn package(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecEr
         member_limit: usize::MAX,
         named: Confidence::Medium,
         bare: Confidence::Low,
+        forbidden: Confidence::No,
     }
     .confidence(ctx, prefix)
 }

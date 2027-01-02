@@ -1286,7 +1286,6 @@ fn scrub_invalid_codepage_control_leaves_set_unchecked() {
         (56, 9_u32.to_le_bytes()),
         (64, 1_u32.to_le_bytes()),
         (72, 3_u32.to_le_bytes()),
-        (72, 0x0001_0002_u32.to_le_bytes()),
         (76, 65000_u32.to_le_bytes()),
     ] {
         let mut source =
@@ -1300,6 +1299,14 @@ fn scrub_invalid_codepage_control_leaves_set_unchecked() {
             .iter()
             .any(|field| field.ends_with(": malformed property set")));
     }
+}
+
+#[test]
+fn scrub_reads_a_code_page_whose_type_padding_is_not_zero() {
+    let mut source = crate::test_support::container::scrub_property_fixture(65001, b"Example\0");
+    source[1096..1100].copy_from_slice(&0x0001_0002_u32.to_le_bytes());
+    let (_, report) = crate::scrub::scrub(&source).unwrap();
+    assert!(!report.changed.is_empty());
 }
 
 #[test]

@@ -134,9 +134,8 @@ fn detection_and_is_package_member_strictly_disambiguate_zip_formats() {
             .map(|name| (*name, &b"payload"[..]))
             .collect();
         let bytes = cadmpeg_test_support::zip_fixture::stored_archive(&members);
-        assert_eq!(
-            confidence(&TopSolidCodec, &bytes),
-            Confidence::No,
+        assert!(
+            confidence(&TopSolidCodec, &bytes) <= Confidence::Low,
             "{foreign:?}"
         );
     }

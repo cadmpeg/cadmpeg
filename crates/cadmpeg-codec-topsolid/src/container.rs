@@ -580,6 +580,7 @@ fn detect_zip_prefix(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Confidence
         member_limit: MAX_PREFIX_LOCAL_MEMBERS,
         named: Confidence::Medium,
         bare: Confidence::Low,
+        forbidden: Confidence::No,
     }
     .confidence(ctx, bytes)
 }

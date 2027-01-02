@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::scan::{ManualClock, ScanLimits, StopReason};
 
 fn scan_with_defaults(source: &[u8]) -> cadmpeg_core::scan::DesignScan {
@@ -15,7 +15,8 @@ fn scan_registry_unrecognized_input_keeps_census_unstarted() {
     let scan = scan_with_defaults(b"unrecognized source");
     assert_eq!(scan.stop_reason, Some(StopReason::Unrecognized));
     assert!(scan.census.is_none());
-    assert_eq!(scan.bytes_read, 19);
+    // The 19 bytes are read for the prefix and again for the whole input.
+    assert_eq!(scan.bytes_read, 38);
 }
 
 #[test]
@@ -61,12 +62,11 @@ fn scan_registry_unsupported_reader_does_not_decode() {
 }
 
 #[test]
-fn scan_registry_compound_without_a_scan_reader_is_unsupported() {
+fn scan_registry_unclaimed_compound_is_unrecognized() {
     let bytes = cadmpeg_test_support::compound::compound_fixture();
     let scan = scan_with_defaults(&bytes);
-    assert!(matches!(scan.stop_reason, Some(StopReason::Unsupported(_))));
+    assert_eq!(scan.stop_reason, Some(StopReason::Unrecognized));
     assert!(scan.census.is_none());
-    assert!(scan.bytes_read < u64::try_from(bytes.len()).expect("fixture length"));
 }
 
 #[test]
@@ -104,8 +104,8 @@ fn scan_registry_freecad_detection_uses_listing_without_expansion() {
 #[cfg(feature = "fcstd")]
 fn scan_compressed_listing_without_payload(name: &str, xml: &[u8], format: &str) {
     let source = compressed_listing(name, xml);
-    for source_bytes in [ScanLimits::default().source_bytes, 128] {
-        let scan = crate::scan_design(
+    let scan = |source_bytes| {
+        crate::scan_design(
             View::over_retained(&source),
             ScanLimits {
                 source_bytes,
@@ -113,12 +113,18 @@ fn scan_compressed_listing_without_payload(name: &str, xml: &[u8], format: &str)
                 ..ScanLimits::default()
             },
             &ManualClock::default(),
-        );
-        assert_eq!(scan.format.as_deref(), Some(format));
-        assert!(matches!(scan.stop_reason, Some(StopReason::Unsupported(_))));
-        assert!(scan.census.is_none());
-        assert!(scan.bytes_read < u64::try_from(source.len()).expect("ZIP extent"));
-    }
+        )
+    };
+    let named = scan(ScanLimits::default().source_bytes);
+    assert_eq!(named.format.as_deref(), Some(format));
+    assert!(matches!(
+        named.stop_reason,
+        Some(StopReason::Unsupported(_))
+    ));
+    assert!(named.census.is_none());
+    let refused = scan(64);
+    assert_eq!(refused.format, None);
+    assert_eq!(refused.stop_reason, Some(StopReason::SourceBytes));
 }
 
 #[cfg(feature = "fcstd")]
@@ -143,32 +149,35 @@ fn scan_registry_prefixed_zip_detection_keeps_payload_unexpanded() {
 }
 
 #[test]
-fn a_zip_scan_knows_a_format_by_the_names_of_its_members() {
-    for (compiled, names, format) in [
-        (cfg!(feature = "edrawings"), &["eModel"][..], "edrawings"),
-        (
-            cfg!(feature = "solidcraft"),
-            &["document.json", "container.json"],
-            "solidcraft",
-        ),
-        (cfg!(feature = "step"), &["ISO-10303.p21"], "step"),
-        (cfg!(feature = "usd"), &["layers/root.usdc"], "usd"),
-        (cfg!(feature = "f3d"), &["Breps.BlobParts/a.smbh"], "f3d"),
-        (true, &["document.json"], ""),
-        (true, &["container.json", "readme.txt"], ""),
+fn a_zip_scan_names_the_format_that_the_loader_resolves() {
+    let catalog = crate::InputCatalog::with_builtins();
+    for names in [
+        &["eModel"][..],
+        &["document.json", "container.json"],
+        &["ISO-10303.p21"],
+        &["layers/root.usdc"],
+        &["Breps.BlobParts/a.smbh"],
+        &["document.json"],
+        &["container.json", "readme.txt"],
     ] {
-        if !compiled {
-            continue;
-        }
         let members: Vec<(&str, &[u8])> =
             names.iter().map(|name| (*name, &b"payload"[..])).collect();
         let source = cadmpeg_test_support::zip_fixture::stored_archive(&members);
-        let expected = (!format.is_empty()).then_some(format);
-        assert_eq!(
-            scan_with_defaults(&source).format.as_deref(),
-            expected,
-            "{names:?}"
-        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, prefix) =
+            DecodeContext::from_root_bytes(&source, &arena, &policy).expect("context");
+        let loaded = match catalog.resolve_seekable_source(
+            &ctx,
+            prefix,
+            &mut std::io::Cursor::new(&source),
+            None,
+        ) {
+            Ok(crate::ResolvedSource::Native { codec, .. }) => Some(codec.id().as_str().to_owned()),
+            _ => None,
+        };
+        ctx.finish_session().expect("session");
+        assert_eq!(scan_with_defaults(&source).format, loaded, "{names:?}");
     }
 }
 

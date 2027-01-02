@@ -69,6 +69,7 @@ pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confi
         member_limit: usize::MAX,
         named: Confidence::High,
         bare: Confidence::Low,
+        forbidden: Confidence::No,
     }
     .confidence(ctx, prefix)
 }

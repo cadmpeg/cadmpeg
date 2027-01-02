@@ -24,6 +24,7 @@ pub(super) fn prefix(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Confiden
         member_limit: usize::MAX,
         named: Confidence::Medium,
         bare: Confidence::Low,
+        forbidden: Confidence::No,
     }
     .confidence(ctx, root.window())
 }

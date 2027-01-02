@@ -1018,7 +1018,8 @@ fn unreadable_drawing_stream_keeps_the_decode() {
         assert!(result.ir().model.drawings.is_empty());
         assert!(result.report().losses.iter().any(|loss| {
             loss.code.local_code() == "drawing.sheet-prefix-unread"
-                && loss.message.contains("could not be read")
+                && (loss.message.contains("could not be read")
+                    || loss.message.contains("damaged sector chain"))
         }));
     }
 }

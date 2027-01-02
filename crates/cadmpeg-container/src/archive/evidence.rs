@@ -140,6 +140,8 @@ pub struct PackagePolicy<F, I, P> {
     pub named: Confidence,
     /// The confidence of a ZIP whose local headers do neither.
     pub bare: Confidence,
+    /// The confidence of a ZIP whose local headers hold a forbidding name.
+    pub forbidden: Confidence,
 }
 
 impl<F, I, P> PackagePolicy<F, I, P>
@@ -149,9 +151,10 @@ where
     P: FnMut(&LocalMember<'_>) -> Result<bool, CodecError>,
 {
     /// The confidence of the format for `prefix`, the first bytes of a file or
-    /// its directory image. A forbidding name gives [`Confidence::No`], a
-    /// proving member [`Confidence::High`]. A directory that identifies the
-    /// format without local headers before it gives [`Confidence::Medium`].
+    /// its directory image. A forbidding name gives `forbidden`, else a
+    /// proving member gives [`Confidence::High`]. A directory that identifies the
+    /// format without local headers before it gives [`Confidence::Medium`], and
+    /// one with a forbidding name [`Confidence::No`].
     ///
     /// # Errors
     ///
@@ -174,7 +177,7 @@ where
         let mut identified = false;
         for member in local_members(prefix).take(self.member_limit) {
             if (self.forbids)(&member.name) {
-                return Ok(Confidence::No);
+                return Ok(self.forbidden);
             }
             proved = proved || (self.proves)(&member)?;
             identified = (self.identifies)(&member.name) || identified;
