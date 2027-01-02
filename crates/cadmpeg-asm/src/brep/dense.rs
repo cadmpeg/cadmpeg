@@ -163,7 +163,7 @@ impl RecordLookup {
             Self::SmallSorted(entries) => entries
                 .binary_search_by_key(&index, |&(k, _)| k)
                 .ok()
-                .map(|pos| u32_to_usize(entries[pos].1)),
+                .and_then(|pos| entries.get(pos).map(|entry| u32_to_usize(entry.1))),
             Self::Dense(table) => {
                 let p = *table.get(idx)?;
                 (p != NONE_POS).then(|| u32_to_usize(p))
@@ -464,7 +464,9 @@ impl ReachableBits {
         Self {
             neutral,
             unit: false,
-            bits: vec![0_u32; view.indices.len()],
+            bits: std::iter::repeat_with(|| 0_u32)
+                .take(view.indices.len())
+                .collect(),
             counts: ReachCounts::default(),
             cached_unknown_procedural_surfaces: FastMap::default(),
             approximated_procedural_curves: FastMap::default(),
@@ -591,17 +593,21 @@ impl ReachableBits {
 
     #[inline]
     pub(super) fn has(&self, canon_pos: usize, flag: u32) -> bool {
-        (self.bits[canon_pos] & flag) != 0
+        self.bits
+            .get(canon_pos)
+            .is_some_and(|&bits| (bits & flag) != 0)
     }
 
     #[inline]
     pub(super) fn bits(&self, canon_pos: usize) -> u32 {
-        self.bits[canon_pos]
+        self.bits.get(canon_pos).copied().unwrap_or(0)
     }
 
     #[inline]
     pub(super) fn insert(&mut self, canon_pos: usize, flag: u32) -> bool {
-        let slot = &mut self.bits[canon_pos];
+        let Some(slot) = self.bits.get_mut(canon_pos) else {
+            return false;
+        };
         let fresh = (*slot & flag) == 0;
         *slot |= flag;
         fresh
@@ -695,7 +701,9 @@ pub(super) struct VisitedMarks {
 impl VisitedMarks {
     pub(super) fn new(view: &RecordTableView) -> Self {
         Self {
-            marks: vec![0_u32; view.indices.len()],
+            marks: std::iter::repeat_with(|| 0_u32)
+                .take(view.indices.len())
+                .collect(),
             gen: 0,
         }
     }
@@ -707,7 +715,9 @@ impl VisitedMarks {
 
     #[inline]
     pub(super) fn insert(&mut self, pos: usize) -> bool {
-        let slot = &mut self.marks[pos];
+        let Some(slot) = self.marks.get_mut(pos) else {
+            return false;
+        };
         if *slot == self.gen {
             false
         } else {
@@ -738,7 +748,9 @@ impl IdCache {
         let prefix = AdmittedPrefix::from_namespace(&ns);
         Self {
             prefix,
-            by_pos: vec![None; view.indices.len()],
+            by_pos: std::iter::repeat_with(|| None)
+                .take(view.indices.len())
+                .collect(),
             overflow: FastMap::default(),
         }
     }
@@ -750,11 +762,14 @@ impl IdCache {
 
     #[inline]
     pub(super) fn for_pos(&mut self, canon_pos: usize, index: i64) -> Identity {
-        if let Some(existing) = &self.by_pos[canon_pos] {
+        let Some(slot) = self.by_pos.get_mut(canon_pos) else {
+            return self.for_raw_index(index);
+        };
+        if let Some(existing) = slot {
             return existing.clone();
         }
         let minted = self.mint(index);
-        self.by_pos[canon_pos] = Some(minted.clone());
+        *slot = Some(minted.clone());
         minted
     }
 

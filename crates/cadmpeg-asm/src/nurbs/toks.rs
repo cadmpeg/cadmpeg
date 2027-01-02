@@ -448,10 +448,6 @@ impl SmallSeen {
             self.len = next;
             return true;
         }
-        if let Some(extra) = self.inline.len().checked_add(1) {
-            // discarded-value: best-effort inline-to-heap spill capacity
-            let _ = self.overflow.try_reserve(extra);
-        }
         self.overflow.extend(self.inline);
         self.overflow.insert(val);
         if let Some(next) = self.len.checked_add(1) {
@@ -504,13 +500,7 @@ impl SmallMarkers {
                 self.inline_len = next;
             }
         } else {
-            let cap = match self.inline.len().checked_add(4) {
-                Some(cap) => cap,
-                None => self.inline.len(),
-            };
             self.overflow = Vec::new();
-            // discarded-value: best-effort inline-to-heap spill capacity
-            let _ = self.overflow.try_reserve(cap);
             self.overflow.extend_from_slice(&self.inline);
             self.overflow.push(pos);
         }
@@ -650,13 +640,7 @@ impl<'a> OwnedDefs<'a> {
             }
             idx
         } else {
-            let cap = match self.inline.len().checked_add(4) {
-                Some(cap) => cap,
-                None => self.inline.len(),
-            };
             self.overflow = Vec::new();
-            // discarded-value: best-effort inline-to-heap spill capacity
-            let _ = self.overflow.try_reserve(cap);
             self.overflow.extend_from_slice(&self.inline);
             let idx = self.overflow.len();
             self.overflow.push(item);
@@ -1224,10 +1208,7 @@ impl SubtypeTable {
                         local_defs
                     },
                 );
-                let total: usize = chunks.iter().map(Vec::len).sum();
                 let mut defs = Vec::new();
-                // discarded-value: best-effort preallocation for already-materialized local chunks
-                let _ = defs.try_reserve_exact(total);
                 for mut chunk in chunks {
                     defs.append(&mut chunk);
                 }
@@ -1287,7 +1268,9 @@ impl SubtypeTable {
                 }
                 Token::SubtypeClose => {
                     if let Some(Some(def_idx)) = open_stack.pop() {
-                        defs[def_idx].end = pos;
+                        if let Some(def) = defs.get_mut(def_idx) {
+                            def.end = pos;
+                        }
                     }
                 }
                 _ => {}
@@ -1444,14 +1427,14 @@ impl ReferenceReach {
             return 0;
         }
         let local_idx = self.intern(index);
-        if self.order[local_idx] == UNVISITED {
+        if self.order.get(local_idx).copied() == Some(UNVISITED) {
             self.explore(table, local_idx);
         }
-        let component = self.component[local_idx];
+        let component = self.component.get(local_idx).copied().unwrap_or(UNVISITED);
         if component == UNVISITED {
             0
         } else {
-            self.reach[component]
+            self.reach.get(component).copied().unwrap_or(0)
         }
     }
 
@@ -1459,21 +1442,33 @@ impl ReferenceReach {
         let Some(next_order) = self.next_order.checked_add(1) else {
             return;
         };
-        self.order[local_idx] = self.next_order;
-        self.low[local_idx] = self.next_order;
+        if let Some(slot) = self.order.get_mut(local_idx) {
+            *slot = self.next_order;
+        }
+        if let Some(slot) = self.low.get_mut(local_idx) {
+            *slot = self.next_order;
+        }
         self.next_order = next_order;
         stack.push(local_idx);
-        self.on_stack[local_idx] = true;
-        let global_idx = self.global[local_idx];
+        if let Some(slot) = self.on_stack.get_mut(local_idx) {
+            *slot = true;
+        }
+        let Some(&global_idx) = self.global.get(local_idx) else {
+            return;
+        };
         if let Some(scope) = table.span(global_idx) {
-            self.followed[local_idx] = true;
+            if let Some(slot) = self.followed.get_mut(local_idx) {
+                *slot = true;
+            }
             let mut targets = Vec::new();
             for target in subtype_refs(scope.tokens()) {
                 if target < self.def_count {
                     targets.push(self.intern(target));
                 }
             }
-            self.edges[local_idx] = targets;
+            if let Some(slot) = self.edges.get_mut(local_idx) {
+                *slot = targets;
+            }
         }
     }
 
@@ -1482,24 +1477,29 @@ impl ReferenceReach {
         self.visit(table, root, &mut stack);
         let mut frames = vec![(root, 0usize)];
         while let Some(&mut (index, ref mut position)) = frames.last_mut() {
-            if let Some(&target) = self.edges[index].get(*position) {
+            if let Some(&target) = self.edges.get(index).and_then(|edges| edges.get(*position)) {
                 if let Some(next_position) = position.checked_add(1) {
                     *position = next_position;
                 }
-                let order = self.order[target];
+                let order = self.order.get(target).copied().unwrap_or(UNVISITED);
                 if order == UNVISITED {
                     self.visit(table, target, &mut stack);
                     frames.push((target, 0));
-                } else if self.on_stack[target] {
-                    self.low[index] = self.low[index].min(order);
+                } else if self.on_stack.get(target).copied().unwrap_or(false) {
+                    if let Some(slot) = self.low.get_mut(index) {
+                        *slot = (*slot).min(order);
+                    }
                 }
                 continue;
             }
             frames.pop();
+            let index_low = self.low.get(index).copied().unwrap_or(UNVISITED);
             if let Some(&(parent, _)) = frames.last() {
-                self.low[parent] = self.low[parent].min(self.low[index]);
+                if let Some(slot) = self.low.get_mut(parent) {
+                    *slot = (*slot).min(index_low);
+                }
             }
-            if self.low[index] == self.order[index] {
+            if index_low == self.order.get(index).copied().unwrap_or(UNVISITED) {
                 self.close_component(index, &mut stack);
             }
         }
@@ -1509,8 +1509,12 @@ impl ReferenceReach {
         let component = self.reach.len();
         let mut members = Vec::new();
         while let Some(member) = stack.pop() {
-            self.on_stack[member] = false;
-            self.component[member] = component;
+            if let Some(slot) = self.on_stack.get_mut(member) {
+                *slot = false;
+            }
+            if let Some(slot) = self.component.get_mut(member) {
+                *slot = component;
+            }
             members.push(member);
             if member == root {
                 break;
@@ -1519,13 +1523,15 @@ impl ReferenceReach {
         let mut below = 0_usize;
         let followed = members
             .iter()
-            .filter(|&&member| self.followed[member])
+            .filter(|&&member| self.followed.get(member).copied().unwrap_or(false))
             .count();
         for &member in &members {
-            for &target in &self.edges[member] {
-                let other = self.component[target];
-                if other != UNVISITED && other != component {
-                    below = below.max(self.reach[other]);
+            if let Some(edges) = self.edges.get(member) {
+                for &target in edges {
+                    let other = self.component.get(target).copied().unwrap_or(UNVISITED);
+                    if other != UNVISITED && other != component {
+                        below = below.max(self.reach.get(other).copied().unwrap_or(0));
+                    }
                 }
             }
         }

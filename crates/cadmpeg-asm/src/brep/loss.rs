@@ -430,10 +430,6 @@ fn losses<'a>(
     }
 
     let mut losses = Vec::new();
-    if let Some(cap) = unknowns.len().checked_add(unbounded_faces.len()) {
-        // discarded-value: best-effort preallocation bounded by already-materialized lists
-        let _ = losses.try_reserve_exact(cap);
-    }
     losses.extend(
         unknowns
             .iter()

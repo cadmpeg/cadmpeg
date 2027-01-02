@@ -522,10 +522,7 @@ impl SlotVersions {
     /// Build the identity version map `{id: id}` for `0..active_count`.
     #[must_use]
     pub fn new(active_count: i64) -> Self {
-        let cap = usize::try_from(active_count).unwrap_or(0);
         let mut dense = Vec::new();
-        // discarded-value: best-effort preallocation; caller bounds active_count via SymbolicVersions/stream length
-        let _ = dense.try_reserve_exact(cap);
         for id in 0..active_count {
             dense.push(id);
         }
@@ -1222,8 +1219,7 @@ fn resolve_revisions(
             .and_then(|idx| idx.checked_add(1))?;
         std::thread::scope(|scope| {
             let mut handles = Vec::new();
-            // discarded-value: best-effort thread handle capacity
-            let _ = handles.try_reserve_exact(workers);
+            handles.try_reserve_exact(workers).ok()?;
             for (index, chunk) in records.chunks_mut(chunk_len).enumerate() {
                 handles.push(scope.spawn(move || {
                     index

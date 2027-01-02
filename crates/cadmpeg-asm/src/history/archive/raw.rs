@@ -1722,11 +1722,12 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
             .history_boundary
             .checked_sub(1)
             .map_or(0, |boundary| boundary.min(bytes.len()));
-        let Some(offsets): Option<Vec<usize>> = delta_state_offsets(&bytes[scan_start..], width)
-            .into_iter()
-            .map(|offset| scan_start.checked_add(offset))
-            .collect()
-        else {
+        let Some(offsets): Option<Vec<usize>> = bytes.get(scan_start..).and_then(|tail| {
+            delta_state_offsets(tail, width)
+                .into_iter()
+                .map(|offset| scan_start.checked_add(offset))
+                .collect()
+        }) else {
             return Ok(None);
         };
         let avail = cadmpeg_core::parallelism::available_helpers();

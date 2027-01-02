@@ -156,8 +156,9 @@ fn scoped_source_attribute_tokens<'a>(
     mut reference: impl FnMut(i64) -> String,
 ) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
     let mut values = Vec::new();
-    // discarded-value: best-effort preallocation bounded by framed record.tokens.len()
-    let _ = values.try_reserve_exact(record.tokens.len());
+    values.try_reserve_exact(record.tokens.len()).map_err(|_| {
+        cadmpeg_core::CodecError::malformed("attribute value buffer allocation failed")
+    })?;
     for token in tokens {
         let value = attribute_value(token, &mut reference).ok_or_else(|| {
             cadmpeg_core::CodecError::malformed(format_args!(
