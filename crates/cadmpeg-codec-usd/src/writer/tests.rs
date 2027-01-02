@@ -606,7 +606,7 @@ fn a_free_composite_curve_is_written_as_its_pieces() {
     );
     let (text, report) = encode(&ir);
     assert!(text.contains("int[] curveVertexCounts = [2, 2]"), "{text}");
-    assert!(text.contains("(0, 0, 7, 1)"), "{text}");
+    assert!(text.contains("(0, 0, 0.007, 1)"), "{text}");
     assert!(!has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
 }
 
