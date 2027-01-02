@@ -23,9 +23,7 @@ pub(super) fn read(bytes: &[u8]) -> Option<[u8; 7]> {
     let owner = selector(&mut r)?;
     r.fixed(b"\0\0\x01\0")?;
     r.feature()?;
-    r.fixed(b"\x01")?;
-    let count = r.byte()?;
-    let entries = count.checked_sub(1).filter(|n| *n > 0)?;
+    let (count, entries) = r.counted()?;
     let label = selector(&mut r)?;
     for ordinal in 2..=count {
         if ordinal != 2 {

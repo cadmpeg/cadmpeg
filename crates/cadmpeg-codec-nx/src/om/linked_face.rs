@@ -96,8 +96,7 @@ fn read(bytes: &[u8]) -> Option<CacheView<'_>> {
     let track = selector(&mut r)?;
     r.fixed(b"\xff")?;
     r.feature()?;
-    r.fixed(b"\x01")?;
-    let entries = r.byte()?.checked_sub(1).filter(|n| *n > 0)?;
+    let (_, entries) = r.counted()?;
     for _ in 0..entries {
         r.fixed(&[track, 255])?;
         r.feature()?;

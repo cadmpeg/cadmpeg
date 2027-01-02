@@ -27,9 +27,8 @@ pub(super) fn read(bytes: &[u8]) -> Option<[u8; 4]> {
     let refit = selector(&mut r)?;
     let mut profile = None;
     for group in 0..2 {
-        r.fixed(b"\x01")?;
-        let count = r.byte()?.checked_sub(1).filter(|n| *n > 0)?;
-        for _ in 0..count {
+        let (_, entries) = r.counted()?;
+        for _ in 0..entries {
             let class = selector(&mut r)?;
             (*profile.get_or_insert(class) == class).then_some(())?;
             r.fixed(b"\x01\x02")?;

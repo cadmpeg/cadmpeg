@@ -13,7 +13,7 @@ use cadmpeg_ir::unknown::part::Cause;
 use crate::container::Container;
 use crate::layout::fastload_structure_envelope as envelope;
 use crate::native::om::object_uuid::ObjectUuidValue;
-use crate::om::compact::CompactIndexAtom;
+use crate::om::compact::{CompactIndexAtom, CountedIndexMembers};
 
 pub(crate) mod occurrences;
 mod uuid_group_members;
@@ -749,7 +749,10 @@ fn metadata_start(bytes: &[u8], lane: usize) -> Option<usize> {
                 return end.checked_sub(2);
             }
         }
-        if count == 254 || bytes.get(end.checked_sub(1)?) != Some(&0) {
+        let another = count.checked_add(1)?;
+        if !CountedIndexMembers::<(), 1>::fits(another)
+            || bytes.get(end.checked_sub(1)?) != Some(&0)
+        {
             return None;
         }
         let string_end = end;
@@ -775,7 +778,7 @@ fn metadata_start(bytes: &[u8], lane: usize) -> Option<usize> {
                         .get(text_start..text_end)
                         .is_some_and(|text| text.iter().all(|byte| *byte >= 0x20))
             })?;
-        count = count.checked_add(1)?;
+        count = another;
     }
 }
 

@@ -320,23 +320,16 @@ const COLOR_TABLE_ENTRY_COUNT: usize = PALETTE_SIZE + 1;
 
 /// The name rosters of one section, in order. No name holds the first byte of
 /// a roster, so reading them all takes one pass.
-struct ColorNameRosters<'a>(Vec<(usize, Option<Vec<&'a str>>)>);
+struct ColorNameRosters<'a>(Vec<(usize, Option<[&'a str; COLOR_TABLE_ENTRY_COUNT]>)>);
 
 impl<'a> ColorNameRosters<'a> {
     fn read(bytes: &'a [u8]) -> Self {
         Self(
             memchr::memmem::find_iter(bytes, COLOR_NAME_ROSTER)
                 .map(|start| {
-                    let names = (|| {
-                        let mut at = start.checked_add(COLOR_NAME_ROSTER.len())?;
-                        (0..COLOR_TABLE_ENTRY_COUNT)
-                            .map(|_| {
-                                let (name, width) = color_name_frame(bytes, at)?;
-                                at = at.checked_add(width)?;
-                                Some(name)
-                            })
-                            .collect()
-                    })();
+                    let names = start
+                        .checked_add(COLOR_NAME_ROSTER.len())
+                        .and_then(|mut at| read_fixed_array(bytes, &mut at, color_name_frame));
                     (start, names)
                 })
                 .collect(),
@@ -3263,23 +3256,11 @@ fn counted_feature_object_indices(
     base_offset: usize,
     at: usize,
 ) -> Option<(Vec<PayloadObjectReference>, usize)> {
-    if bytes.get(at) != Some(&0x01) {
-        return None;
-    }
-    let count = bytes
-        .get(at.checked_add(1)?)
-        .and_then(|value| usize::from(*value).checked_sub(1))?;
-    let mut cursor = at.checked_add(2)?;
-    let mut values = Vec::new();
-    for _ in 0..count {
-        let value = ReferenceIndexToken::read_feature(bytes.get(cursor..)?)?;
-        values.push(PayloadObjectReference {
-            offset: base_offset.checked_add(cursor)?,
-            token: value,
-        });
-        cursor = cursor.checked_add(value.raw().len())?;
-    }
-    Some((values, cursor))
+    compact::read_counted(bytes, at, |at, tail| {
+        let token = ReferenceIndexToken::read_feature(tail)?;
+        let offset = base_offset.checked_add(at)?;
+        Some((PayloadObjectReference { offset, token }, token.raw().len()))
+    })
 }
 
 pub(crate) fn counted_record_references(
@@ -3289,67 +3270,24 @@ pub(crate) fn counted_record_references(
 ) -> Vec<LocatedReference<u16>> {
     let mut references = Vec::new();
     let mut at: usize = 0;
-    while let Some(window_end) = at.checked_add(5) {
-        if window_end > bytes.len() {
-            break;
+    while at < bytes.len() {
+        let list = compact::read_counted(bytes, at, |at, tail| {
+            let &[0x90, high, low] = tail.first_chunk()?;
+            let value = u16::from_be_bytes([high, low]);
+            (usize::from(value) < record_count).then_some(())?;
+            let offset = base_offset.checked_add(at)?;
+            Some((LocatedReference { offset, value }, 3))
+        });
+        match list {
+            Some((found, end)) if !found.is_empty() => {
+                references.extend(found);
+                at = end;
+            }
+            _ => match at.checked_add(1) {
+                Some(next) => at = next,
+                None => break,
+            },
         }
-        let Some(next_at) = at.checked_add(1) else {
-            break;
-        };
-        if bytes[at] != 0x01 || bytes[next_at] < 2 {
-            at = next_at;
-            continue;
-        }
-        let Some(count) = bytes[next_at].checked_sub(1).map(usize::from) else {
-            at = next_at;
-            continue;
-        };
-        let Some(entries_start) = at.checked_add(2) else {
-            break;
-        };
-        let Some(end) = count
-            .checked_mul(3)
-            .and_then(|span| entries_start.checked_add(span))
-        else {
-            at = next_at;
-            continue;
-        };
-        if end > bytes.len() {
-            at = next_at;
-            continue;
-        }
-        let start_len = references.len();
-        let mut complete = true;
-        for index in 0..count {
-            let Some(token) = index
-                .checked_mul(3)
-                .and_then(|off| entries_start.checked_add(off))
-            else {
-                complete = false;
-                break;
-            };
-            let Some(value) = token
-                .checked_add(1)
-                .and_then(|val_at| View::u16_be_at(bytes, val_at))
-                .filter(|&value| {
-                    bytes.get(token) == Some(&0x90) && usize::from(value) < record_count
-                })
-            else {
-                complete = false;
-                break;
-            };
-            let Some(offset) = base_offset.checked_add(token) else {
-                complete = false;
-                break;
-            };
-            references.push(LocatedReference { offset, value });
-        }
-        if !complete {
-            references.truncate(start_len);
-            at = next_at;
-            continue;
-        }
-        at = end;
     }
     references
 }

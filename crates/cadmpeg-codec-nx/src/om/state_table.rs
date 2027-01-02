@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::compact::{byte_len_sum, checked_frame_end};
 use super::state_index::StateIndexToken;
 use super::state_slots::StateSlots;
 use super::state_status::StateStatus;
@@ -20,10 +21,9 @@ impl StateTableEntry<'_> {
             Self::Status(body) => body.byte_len(),
             Self::Slots(slots) => [
                 5_usize,
-                slots
-                    .iter()
-                    .map(|(_, slot)| usize::from(slot.map_or(1, StateIndexToken::byte_len)))
-                    .sum::<usize>(),
+                byte_len_sum(slots.iter(), |(_, slot)| {
+                    usize::from(slot.map_or(1, StateIndexToken::byte_len))
+                }),
             ]
             .into_iter()
             .sum(),
@@ -37,9 +37,11 @@ pub(super) fn entries_end<'e, 'a: 'e>(
     offset: usize,
     entries: impl IntoIterator<Item = &'e StateTableEntry<'a>>,
 ) -> Option<usize> {
-    entries
-        .into_iter()
-        .try_fold(offset, |end, entry| end.checked_add(entry.byte_len()))
+    checked_frame_end(
+        offset,
+        0,
+        entries.into_iter().map(StateTableEntry::byte_len),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

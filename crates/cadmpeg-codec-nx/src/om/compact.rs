@@ -144,25 +144,24 @@ pub(crate) fn positioned_compact_stream<'a, Item: 'a, Out: 'a, O: CheckedOffset 
     })
 }
 
-pub(crate) fn byte_len_sum<T>(
+pub(crate) fn byte_len_sum<T, N: std::iter::Sum>(
     items: impl IntoIterator<Item = T>,
-    width: impl Fn(T) -> usize,
-) -> usize {
+    width: impl Fn(T) -> N,
+) -> N {
     items.into_iter().map(width).sum()
 }
 
 /// The end of a frame of `fixed_bytes` and tokens of the given widths that
-/// starts at `offset`, or `None` if it does not fit `u64`.
-pub(crate) fn checked_frame_end(
-    offset: u64,
-    fixed_bytes: u64,
-    widths: impl IntoIterator<Item = usize>,
-) -> Option<u64> {
-    widths
-        .into_iter()
-        .try_fold(offset.checked_add(fixed_bytes)?, |end, width| {
-            end.checked_add(cadmpeg_core::decode::u64_from_index(width))
-        })
+/// starts at `offset`, or `None` if it does not fit the offset type.
+pub(crate) fn checked_frame_end<O: CheckedOffset, W: TryInto<usize>>(
+    offset: O,
+    fixed_bytes: impl TryInto<usize>,
+    widths: impl IntoIterator<Item = W>,
+) -> Option<O> {
+    widths.into_iter().try_fold(
+        offset.checked_add_usize(fixed_bytes.try_into().ok()?)?,
+        |end, width| end.checked_add_usize(width.try_into().ok()?),
+    )
 }
 
 pub(crate) fn compact_offsets<Item, O: CheckedOffset, const N: usize>(
@@ -181,10 +180,9 @@ pub(crate) fn compact_offsets<Item, O: CheckedOffset, const N: usize>(
 pub(crate) fn compact_targets_byte_len<'a, T: 'a>(
     items: impl IntoIterator<Item = Option<&'a CompactIndexTarget<T>>>,
 ) -> u16 {
-    items
-        .into_iter()
-        .map(|slot| slot.map_or(1, |t| u16::from(t.atom.byte_len())))
-        .sum()
+    byte_len_sum(items, |slot| {
+        slot.map_or(1, |t| u16::from(t.atom.byte_len()))
+    })
 }
 
 impl From<CompactIndexAtom> for CompactIndexTarget<()> {
@@ -324,6 +322,26 @@ impl NullableCompactIndex {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CountedIndexMembers<T, const RESERVED: u8 = 2>(Vec<T>, u8);
 
+/// Reads `01`, a count byte and one item fewer than the count, from `at`.
+/// `read` takes the offset of an item and the bytes from there, and returns the
+/// item and its width. Returns the items and the offset past them.
+pub(crate) fn read_counted<T>(
+    payload: &[u8],
+    at: usize,
+    mut read: impl FnMut(usize, &[u8]) -> Option<(T, usize)>,
+) -> Option<(Vec<T>, usize)> {
+    let &count = payload.get(at..)?.strip_prefix(&[0x01])?.first()?;
+    let mut end = at.checked_add(2_usize)?;
+    let items = (0..count.checked_sub(1)?)
+        .map(|_| {
+            let (item, width) = read(end, payload.get(end..)?)?;
+            end = end.checked_add(width)?;
+            Some(item)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((items, end))
+}
+
 impl<T, const RESERVED: u8> CountedIndexMembers<T, RESERVED> {
     /// Whether a list of `len` members is nonempty and fits the count byte.
     pub(crate) fn fits(len: usize) -> bool {
@@ -358,15 +376,7 @@ impl<T, const RESERVED: u8> CountedIndexMembers<T, RESERVED> {
         at: usize,
         mut read: impl FnMut(&[u8]) -> Option<(T, usize)>,
     ) -> Option<(Self, usize)> {
-        let &count = payload.get(at..)?.strip_prefix(&[0x01])?.first()?;
-        let mut end = at.checked_add(2_usize)?;
-        let members = (1..count)
-            .map(|_| {
-                let (member, width) = read(payload.get(end..)?)?;
-                end = end.checked_add(width)?;
-                Some(member)
-            })
-            .collect::<Option<Vec<_>>>()?;
+        let (members, end) = read_counted(payload, at, |_, bytes| read(bytes))?;
         Some((Self::new(members).ok()?, end))
     }
 

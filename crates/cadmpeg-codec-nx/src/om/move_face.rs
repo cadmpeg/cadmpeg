@@ -98,9 +98,7 @@ impl<'a> CoreView<'a> {
         r.payload()?;
         r.fixed(b"\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0")?;
         let relation_start = r.at;
-        r.fixed(b"\x01")?;
-        let count = r.byte()?;
-        let entry_count = count.checked_sub(1).filter(|n| *n > 0)?;
+        let (count, entry_count) = r.counted()?;
         #[cfg(test)]
         let groups_start = r.at;
         let mut groups = Vec::with_capacity(usize::from(entry_count));

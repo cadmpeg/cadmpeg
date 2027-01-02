@@ -39,6 +39,13 @@ impl<'a> Reader<'a> {
         }
         Some(())
     }
+    /// Reads `01` and a count byte of at least two: the declared count, and
+    /// the number of entries, which is one less.
+    pub(super) fn counted(&mut self) -> Option<(u8, u8)> {
+        self.fixed(b"\x01")?;
+        let count = self.byte()?;
+        Some((count, count.checked_sub(1).filter(|n| *n > 0)?))
+    }
     pub(super) fn feature(&mut self) -> Option<FeatureReferenceToken> {
         let token = FeatureReferenceToken::read(self.bytes.get(self.at..)?)?;
         self.at = self.at.checked_add(token.raw().len())?;

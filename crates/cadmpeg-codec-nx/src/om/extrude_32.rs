@@ -33,7 +33,7 @@ impl<B> Extrude32Frame<B> {
         second: BranchItems<(CompactIndexAtom, B)>,
         terminal: FeatureReferenceToken,
     ) -> Result<Self, &'static str> {
-        let end = |offset, fixed, width| {
+        let end = |offset: u64, fixed: usize, width: usize| {
             checked_frame_end(offset, fixed, [width])
                 .ok_or("source_offset: extrusion branch end overflows")
         };

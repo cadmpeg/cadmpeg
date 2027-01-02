@@ -64,14 +64,12 @@ impl<B> ThruCurveGroup<B> {
         branches: BranchItems<ThruCurveBranch<B>>,
         terminator: ThruCurveGroupTerminator,
     ) -> Result<Self, &'static str> {
-        let byte_len = branches
+        let lengths = branches
             .as_slice()
             .iter()
-            .try_fold(1_u64, |acc, branch| acc.checked_add(branch.byte_len()))
-            .and_then(|len| crate::om::checked_relocate(len, terminator.bytes().len()))
-            .ok_or("source_offset: THRU_CURVE group frame overflows")?;
-        offset
-            .checked_add(byte_len)
+            .map(ThruCurveBranch::byte_len)
+            .chain([u64_from_index(terminator.bytes().len())]);
+        crate::om::compact::checked_frame_end(offset, 1, lengths)
             .ok_or("source_offset: THRU_CURVE group frame overflows")?;
         Ok(Self {
             offset,
