@@ -379,16 +379,30 @@ fn decode_document(
     let mut string_props = BTreeMap::<u32, String>::new();
     let mut late_loaded_props = BTreeMap::<u32, ParsedLateLoadedProperty>::new();
     let mut element_props = BTreeMap::<u32, Vec<(u32, u32)>>::new();
+    let mut duplicates = Vec::<String>::new();
     let tail = &lsg_bytes[lsg_end..];
     if !tail.is_empty() {
         if let Some((prop_atoms, prop_table_offset)) = parse_element_sequence(tail) {
             for atom in &prop_atoms {
                 let body = &tail[atom.body.clone()];
+                let span = lsg_end
+                    .checked_add(atom.body.start)
+                    .zip(lsg_end.checked_add(atom.body.end))
+                    .map_or_else(
+                        || format!("tail bytes {}..{}", atom.body.start, atom.body.end),
+                        |(s, e)| format!("decompressed LSG bytes {s}..{e}"),
+                    );
                 if atom.object_type_id == STRING_PROPERTY_ATOM_TYPE && atom.object_base_type == 5 {
                     if let Some(value) =
                         parse_jt_string_property_atom_any_flags(ctx, body, header.version.major())?
                     {
-                        string_props.insert(atom.object_id, value);
+                        keep_first(
+                            &mut string_props,
+                            atom.object_id,
+                            value,
+                            format!("string property #{} at {span}", atom.object_id),
+                            &mut duplicates,
+                        );
                     }
                 } else if atom.object_type_id == LATE_LOADED_PROPERTY_ATOM_TYPE
                     && atom.object_base_type == 8
@@ -399,13 +413,26 @@ fn decode_document(
                         parse_jt9_late_loaded_property_atom_body(body)
                     };
                     if let Some(prop) = parsed {
-                        late_loaded_props.insert(atom.object_id, prop);
+                        keep_first(
+                            &mut late_loaded_props,
+                            atom.object_id,
+                            prop,
+                            format!("late-loaded property #{} at {span}", atom.object_id),
+                            &mut duplicates,
+                        );
                     }
                 }
             }
             if let Some(table) = parse_property_table(ctx, &tail[prop_table_offset..])? {
                 for entry in table.entries {
-                    element_props.insert(entry.element_object_id, entry.pairs);
+                    let id = entry.element_object_id;
+                    keep_first(
+                        &mut element_props,
+                        id,
+                        entry.pairs,
+                        format!("property-table entry for element #{id}"),
+                        &mut duplicates,
+                    );
                 }
             } else {
                 losses
@@ -430,15 +457,18 @@ fn decode_document(
     }
 
     let mut nodes = BTreeMap::<u32, LsgNode>::new();
-    let mut transforms = HashMap::<u32, ParsedTransformAttr>::new();
-    let mut materials = HashMap::<u32, ParsedMaterialAttr>::new();
+    let mut transforms = BTreeMap::<u32, ParsedTransformAttr>::new();
+    let mut materials = BTreeMap::<u32, ParsedMaterialAttr>::new();
     let mut undecoded_elements = 0usize;
     let mut invalid_transforms = 0usize;
     let mut invalid_materials = 0usize;
-    let mut duplicate_elements = Vec::<(&'static str, u32, usize, usize)>::new();
 
     for element in &lsg_elements {
         let body = &lsg_bytes[element.body.clone()];
+        let span = format!(
+            "decompressed LSG bytes {}..{}",
+            element.body.start, element.body.end
+        );
         if element.object_base_type == 3 {
             if element.object_type_id == GEOMETRIC_TRANSFORM_TYPE {
                 let parsed = if header.version.major() < 9 {
@@ -447,22 +477,16 @@ fn decode_document(
                     parse_jt9_geometric_transform_body(body)
                 };
                 if let Some((state_flags, _, _, matrix)) = parsed {
-                    match transforms.entry(element.object_id) {
-                        std::collections::hash_map::Entry::Vacant(slot) => {
-                            slot.insert(ParsedTransformAttr {
-                                state_flags,
-                                matrix,
-                            });
-                        }
-                        std::collections::hash_map::Entry::Occupied(_) => {
-                            duplicate_elements.push((
-                                "transform",
-                                element.object_id,
-                                element.body.start,
-                                element.body.end,
-                            ));
-                        }
-                    }
+                    keep_first(
+                        &mut transforms,
+                        element.object_id,
+                        ParsedTransformAttr {
+                            state_flags,
+                            matrix,
+                        },
+                        format!("transform #{} at {span}", element.object_id),
+                        &mut duplicates,
+                    );
                 } else {
                     invalid_transforms = invalid_transforms.checked_add(1).ok_or_else(|| {
                         CodecError::malformed("JT invalid transform counter overflow")
@@ -477,25 +501,19 @@ fn decode_document(
                 if let Some((state_flags, field_inhibit_flags, version, data_flags, colors, _)) =
                     parsed
                 {
-                    match materials.entry(element.object_id) {
-                        std::collections::hash_map::Entry::Vacant(slot) => {
-                            slot.insert(ParsedMaterialAttr {
-                                state_flags,
-                                field_inhibit_flags,
-                                version,
-                                data_flags,
-                                diffuse: colors[1],
-                            });
-                        }
-                        std::collections::hash_map::Entry::Occupied(_) => {
-                            duplicate_elements.push((
-                                "material",
-                                element.object_id,
-                                element.body.start,
-                                element.body.end,
-                            ));
-                        }
-                    }
+                    keep_first(
+                        &mut materials,
+                        element.object_id,
+                        ParsedMaterialAttr {
+                            state_flags,
+                            field_inhibit_flags,
+                            version,
+                            data_flags,
+                            diffuse: colors[1],
+                        },
+                        format!("material #{} at {span}", element.object_id),
+                        &mut duplicates,
+                    );
                 } else {
                     invalid_materials = invalid_materials.checked_add(1).ok_or_else(|| {
                         CodecError::malformed("JT invalid material counter overflow")
@@ -515,35 +533,19 @@ fn decode_document(
             continue;
         }
         if let Some(node) = parse_lsg_node(ctx, element, body, header.version.major())? {
-            match nodes.entry(node.object_id) {
-                std::collections::btree_map::Entry::Vacant(slot) => {
-                    slot.insert(node);
-                }
-                std::collections::btree_map::Entry::Occupied(_) => {
-                    duplicate_elements.push((
-                        "node",
-                        node.object_id,
-                        element.body.start,
-                        element.body.end,
-                    ));
-                }
-            }
+            let id = node.object_id;
+            keep_first(
+                &mut nodes,
+                id,
+                node,
+                format!("node #{id} at {span}"),
+                &mut duplicates,
+            );
         } else {
             undecoded_elements = undecoded_elements
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("JT undecoded element counter overflow"))?;
         }
-    }
-
-    if !duplicate_elements.is_empty() {
-        let details = duplicate_elements
-            .iter()
-            .map(|(kind, id, start, end)| format!("{kind} #{id} at bytes {start}..{end}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        losses.push(JtLossCode::SceneLsgMalformed.note(format!(
-            "Kept the first copy and omitted duplicate JT LSG element(s): {details}."
-        )));
     }
 
     if invalid_transforms > 0 {
@@ -563,12 +565,18 @@ fn decode_document(
     }
 
     // Build shape-node -> (segment_id, segment_type, payload_object_id) map via JT_LLPROP_SHAPEIMPL.
-    let mut shape_bindings = HashMap::<u32, ParsedLateLoadedProperty>::new();
+    let mut shape_bindings = BTreeMap::<u32, ParsedLateLoadedProperty>::new();
     for (&elem_id, pairs) in &element_props {
         for &(key_id, val_id) in pairs {
             if string_props.get(&key_id).map(String::as_str) == Some(SHAPE_IMPLEMENTATION_KEY) {
                 if let Some(&prop) = late_loaded_props.get(&val_id) {
-                    shape_bindings.insert(elem_id, prop);
+                    keep_first(
+                        &mut shape_bindings,
+                        elem_id,
+                        prop,
+                        format!("shape binding for element #{elem_id} (property #{val_id})"),
+                        &mut duplicates,
+                    );
                 }
             }
         }
@@ -605,9 +613,22 @@ fn decode_document(
         }
     }
 
-    let mut segments_by_id = HashMap::<[u8; 16], &SegmentSlice>::new();
+    let mut segments_by_id = BTreeMap::<[u8; 16], &SegmentSlice>::new();
     for seg in segments {
-        segments_by_id.entry(seg.segment_id).or_insert(seg);
+        keep_first(
+            &mut segments_by_id,
+            seg.segment_id,
+            seg,
+            format!("segment {}", cadmpeg_core::text::lower_hex(&seg.segment_id)),
+            &mut duplicates,
+        );
+    }
+
+    if !duplicates.is_empty() {
+        losses.push(JtLossCode::SceneLsgMalformed.note(format!(
+            "Kept the first copy and omitted duplicate JT record(s): {}.",
+            duplicates.join(", ")
+        )));
     }
 
     let mut walk_ctx = SceneWalkContext {
@@ -713,11 +734,11 @@ struct SceneWalkContext<'a, 'ctx> {
     bytes: &'a [u8],
     header: &'a JtFileHeader,
     nodes: &'a BTreeMap<u32, LsgNode>,
-    transforms: &'a HashMap<u32, ParsedTransformAttr>,
-    materials: &'a HashMap<u32, ParsedMaterialAttr>,
-    shape_bindings: &'a HashMap<u32, ParsedLateLoadedProperty>,
+    transforms: &'a BTreeMap<u32, ParsedTransformAttr>,
+    materials: &'a BTreeMap<u32, ParsedMaterialAttr>,
+    shape_bindings: &'a BTreeMap<u32, ParsedLateLoadedProperty>,
     node_names: &'a HashMap<u32, String>,
-    segments_by_id: &'a HashMap<[u8; 16], &'a SegmentSlice>,
+    segments_by_id: &'a BTreeMap<[u8; 16], &'a SegmentSlice>,
     mm_per_unit: f64,
     visits: WorkBudget,
     work_bound: ArithmeticWorkBound,
@@ -1456,6 +1477,21 @@ fn collect_node_names(
 
 fn jt_channel_kind(name: &str) -> Option<cadmpeg_ir::design::names::CodecName> {
     cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("jt"), name)
+}
+
+fn keep_first<K: Ord, V>(
+    map: &mut BTreeMap<K, V>,
+    key: K,
+    value: V,
+    label: String,
+    duplicates: &mut Vec<String>,
+) {
+    match map.entry(key) {
+        std::collections::btree_map::Entry::Vacant(slot) => {
+            slot.insert(value);
+        }
+        std::collections::btree_map::Entry::Occupied(_) => duplicates.push(label),
+    }
 }
 
 fn definition_id(ordinal: u32) -> Result<ProductDefinitionId, CodecError> {

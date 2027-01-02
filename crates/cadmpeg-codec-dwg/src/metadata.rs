@@ -602,12 +602,24 @@ fn extract_preview_payload(
 ) -> Option<PreviewImage> {
     let start = index_from_u32(start_abs);
     let len = index_from_u32(size);
-    if len == 0 || len > MAX_PREVIEW_ASSET_BYTES {
+    if len == 0 {
         return None;
     }
-    let slice = start
+    if len > MAX_PREVIEW_ASSET_BYTES {
+        losses.push(DwgLossCode::MetadataUnreadable.note(format!(
+            "AcDb:Preview entry with code {code} ({len} bytes) exceeds {MAX_PREVIEW_ASSET_BYTES} bytes"
+        )));
+        return None;
+    }
+    let Some(slice) = start
         .checked_add(len)
-        .and_then(|end| root.window().get(start..end))?;
+        .and_then(|end| root.window().get(start..end))
+    else {
+        losses.push(DwgLossCode::MetadataUnreadable.note(format!(
+            "AcDb:Preview entry with code {code} at byte {start} ({len} bytes) passes the end of the file"
+        )));
+        return None;
+    };
     let len_u64 = u64_from_index(slice.len());
     if len_u64 > ctx.per_expand_allowance() {
         losses.push(DwgLossCode::MetadataUnreadable.note(format!(
@@ -649,7 +661,12 @@ fn extract_preview_payload(
         }
         3 => admit(len_u64, "dwg preview wmf", losses)
             .then(|| ("preview.wmf", "image/wmf", slice.to_vec())),
-        _ => None,
+        _ => {
+            losses.push(DwgLossCode::MetadataUnreadable.note(format!(
+                "AcDb:Preview entry with code {code} ({len} bytes) has an unrecognized or invalid image header"
+            )));
+            None
+        }
     }
 }
 
@@ -797,5 +814,33 @@ mod tests {
             .iter()
             .any(|note| DwgLossCode::MetadataUnreadable.matches(note)));
         ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn unreadable_and_unsupported_previews_report_metadata_unreadable() {
+        let bad_cases: &[(&[u8], u8, u32, u32)] = &[
+            (b"not a png", 6, 0, 9),
+            (b"short dib", 2, 0, 9),
+            (b"abcd", 99, 0, 4),
+            (b"abcd", 6, 2, 10),
+            (b"", 6, 0, MAX_PREVIEW_ASSET_BYTES.saturating_add(1)),
+        ];
+        for &(bytes, code, start, len) in bad_cases {
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default()).unwrap();
+            let mut losses = Vec::new();
+            assert!(
+                extract_preview_payload(&ctx, root, code, start, len, &mut losses).is_none(),
+                "code {code} len {len} should be rejected"
+            );
+            assert!(
+                losses
+                    .iter()
+                    .any(|note| DwgLossCode::MetadataUnreadable.matches(note)),
+                "code {code} len {len} should charge MetadataUnreadable"
+            );
+            ctx.finish_session().unwrap();
+        }
     }
 }

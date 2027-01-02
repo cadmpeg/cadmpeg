@@ -128,6 +128,12 @@ pub(crate) fn summary(
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     let (parsed, scene_graph, dialect) = open_with_scene_graph(ctx, root)?;
     let mut losses = parsed.losses;
+    if dialect == CgrDialect::Unknown {
+        losses.push(
+            CgrLossCode::SourceDialectUnverified
+                .note("outer directory or SceneGraph layout is not a verified CGR dialect"),
+        );
+    }
     let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();
 
     attributes.insert(

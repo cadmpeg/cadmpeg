@@ -824,3 +824,31 @@ fn node_with_missing_parent_attaches_to_root_and_reports_loss() {
             && n.message.contains("NoSuchParent")
     }));
 }
+
+#[test]
+fn duplicate_node_name_self_parent_and_cycle_report_losses() {
+    let identity = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+    let nodes = [
+        crate::test_support::build_group_node("Dup", "", identity),
+        crate::test_support::build_group_node("Dup", "", identity),
+        crate::test_support::build_group_node("Self", "Self", identity),
+        crate::test_support::build_group_node("A", "B", identity),
+        crate::test_support::build_group_node("B", "A", identity),
+    ];
+    let bytes = build_u3d_file(0, None, &[], &nodes, &[]);
+    let decoded = U3dCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("decode succeeds");
+    let msgs: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|n| U3dLossCode::OccurrenceAssociationUnresolved.matches(n))
+        .map(|n| n.message.as_str())
+        .collect();
+    assert!(msgs.iter().any(|m| m.contains("Dup")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("Self")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("cycle")), "{msgs:?}");
+}

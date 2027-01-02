@@ -908,3 +908,52 @@ fn duplicate_product_reference_id_is_reported() {
             && loss.message.contains("index 2")
     }));
 }
+
+#[test]
+fn missing_refs_duplicate_instance_and_bad_techrep_field_are_reported() {
+    let model = br#"<?xml version="1.0" encoding="utf-8" ?>
+<Model_3dxml xmlns="http://www.3ds.com/xsd/3DXML" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<ProductStructure root="1">
+		<Reference3D xsi:type="Reference3DType" id="1" name="Root"/>
+		<Instance3D xsi:type="Instance3DType" id="10" name="I1">
+			<IsAggregatedBy>999</IsAggregatedBy>
+			<IsInstanceOf>888</IsInstanceOf>
+		</Instance3D>
+		<Instance3D xsi:type="Instance3DType" id="10" name="I2">
+			<IsAggregatedBy>1</IsAggregatedBy>
+			<IsInstanceOf>1</IsInstanceOf>
+		</Instance3D>
+	</ProductStructure>
+</Model_3dxml>"#;
+    let bytes = stored_archive(&[
+        ("Manifest.xml", MINIMAL_MANIFEST),
+        ("Assembly.3dxml", model),
+    ]);
+    let result = decode_with_depth(&bytes, DecodeDepth::Design);
+    let msgs: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| ThreeDxmlLossCode::ProductStructureIncomplete.matches(loss))
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert!(msgs.iter().any(|m| m.contains("999")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("888")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("instance `10`")), "{msgs:?}");
+
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .unwrap();
+    let bad = crate::material_xml::parse_techrep_xml(
+        &ctx,
+        br#"<?xml version="1.0"?><Material><Transparency>not-a-num</Transparency></Material>"#,
+    )
+    .unwrap()
+    .expect_err("invalid Transparency must report field");
+    assert!(bad.iter().any(|f| f == "Transparency"), "{bad:?}");
+    ctx.finish_session().unwrap();
+}

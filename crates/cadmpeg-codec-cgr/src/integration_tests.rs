@@ -405,3 +405,29 @@ fn a_damaged_preview_is_reported_and_an_empty_one_is_not() {
     assert_eq!(preview_losses(&[0, 0, 0, 0]), 0);
     assert_eq!(preview_losses(&whole), 0);
 }
+
+#[test]
+fn unknown_cgr_dialect_reports_source_dialect_unverified() {
+    let raw = b"V5_CFV2\x00\x00\x00\x00\x00\x00\x00\x00\x00truncated";
+    let decoded = CgrCodec
+        .decode(&mut Cursor::new(raw.as_slice()), &DecodeOptions::default())
+        .expect("unknown cgr decodes with residual admission");
+    assert_eq!(
+        decoded
+            .ir()
+            .source
+            .as_ref()
+            .expect("source")
+            .dialects()
+            .expect("dialects")
+            .primary()
+            .dialect()
+            .as_str(),
+        "cgr:unknown"
+    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| CgrLossCode::SourceDialectUnverified.matches(l)));
+}

@@ -562,6 +562,10 @@ fn emit_stream_model(
 
         for (node_idx, node) in scene_nodes.iter().enumerate() {
             if node_def_ids.contains_key(node.name.as_str()) {
+                losses.push(U3dLossCode::OccurrenceAssociationUnresolved.note(format!(
+                    "node `{}` at index {node_idx} repeats an earlier node name; kept the first definition",
+                    node.name
+                )));
                 continue;
             }
             let def_id = ProductDefinitionId::mint(format!(
@@ -578,9 +582,14 @@ fn emit_stream_model(
                 def.source_name = Some(node.name.clone());
             }
             if let Some(res_name) = node.resource_name.as_deref() {
-                mesh_owner_by_resource
-                    .entry(res_name)
-                    .or_insert_with(|| def_id.clone());
+                if let Some(existing) = mesh_owner_by_resource.get(res_name) {
+                    losses.push(U3dLossCode::OccurrenceAssociationUnresolved.note(format!(
+                        "resource `{res_name}` is also named by node `{}` (index {node_idx}); kept owner {existing}",
+                        node.name
+                    )));
+                } else {
+                    mesh_owner_by_resource.insert(res_name, def_id.clone());
+                }
                 node_name_by_resource
                     .entry(res_name)
                     .or_insert(node.name.as_str());
@@ -608,12 +617,20 @@ fn emit_stream_model(
 
             for (parent_name, matrix) in parents_to_link {
                 if !parent_name.is_empty() && parent_name == node.name {
+                    losses.push(U3dLossCode::OccurrenceAssociationUnresolved.note(format!(
+                        "node `{}` names itself as parent; edge skipped",
+                        node.name
+                    )));
                     continue;
                 }
                 let parent_id = if parent_name.is_empty() {
                     root_id.clone()
                 } else if let Some(pid) = node_def_ids.get(parent_name) {
                     if would_create_cycle(parent_name, &node.name, &parent_edges) {
+                        losses.push(U3dLossCode::OccurrenceAssociationUnresolved.note(format!(
+                            "parent edge `{parent_name}` -> `{}` would create a cycle; edge skipped",
+                            node.name
+                        )));
                         continue;
                     }
                     parent_edges.insert((parent_name.to_owned(), node.name.clone()));

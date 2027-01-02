@@ -218,7 +218,7 @@ fn preview_image_status(data: &[u8], outer: Option<&InnerDir>) -> (Option<Previe
         return (None, false);
     };
     let Some((bytes, base_offset)) = descriptor_bytes(data, descriptor, outer.inner) else {
-        return (None, false);
+        return (None, true);
     };
     let prefix = crate::layout::preview_stream_prefix::RESERVED_VALUE;
     if bytes.as_ref() == prefix {

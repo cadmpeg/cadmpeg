@@ -1651,3 +1651,23 @@ fn malformed_vertex_table_headers_do_not_hide_later_tables() {
     assert_eq!(tables.len(), 1);
     assert_eq!(tables[0].len(), 3);
 }
+
+#[test]
+fn present_catpreview_descriptor_without_bytes_reports_unreadable() {
+    let outer = super::InnerDir {
+        inner: 0,
+        header_offset: 0,
+        descriptors: vec![super::Descriptor {
+            name: "CATPreview".to_owned(),
+            desc_offset: 0,
+            extents: vec![super::Extent {
+                phys_off: 100,
+                phys_len: 64,
+                trailing_word: 0,
+            }],
+        }],
+    };
+    let (img, unreadable) = super::preview_image_status(&[0u8; 8], Some(&outer));
+    assert!(img.is_none());
+    assert!(unreadable);
+}

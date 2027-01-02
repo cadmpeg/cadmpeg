@@ -20,6 +20,7 @@ pub(crate) enum CgrLossCode {
     SceneGraphPending,
     MeshPending,
     MaterialPending,
+    SourceDialectUnverified,
 }
 }
 
@@ -54,13 +55,21 @@ impl CgrLossCode {
                 "material.decode-pending",
                 LossTaxonomy::MaterialNotTransferred,
             ),
+            Self::SourceDialectUnverified => (
+                "source.dialect-unverified",
+                LossTaxonomy::SourceDialectUnverified,
+            ),
         }
     }
 
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = self.descriptor();
         // A recovered container deviation is malformed input (CADIR §3.2).
-        let floor = matches!(self, Self::ContainerNoncanonical).then_some(Severity::Warning);
+        let floor = matches!(
+            self,
+            Self::ContainerNoncanonical | Self::SourceDialectUnverified
+        )
+        .then_some(Severity::Warning);
         let kind = NamespacedLossKind::new(NAMESPACE, code, taxonomy).with_strict_floor(floor);
         LossNote::new(LossKind::from(kind), message)
     }
@@ -96,6 +105,10 @@ mod tests {
             (CgrLossCode::SceneGraphPending, "scene-graph.decode-pending"),
             (CgrLossCode::MeshPending, "mesh.decode-pending"),
             (CgrLossCode::MaterialPending, "material.decode-pending"),
+            (
+                CgrLossCode::SourceDialectUnverified,
+                "source.dialect-unverified",
+            ),
         ];
         assert_eq!(CgrLossCode::ALL.len(), expected.len());
         let mut seen = BTreeSet::new();

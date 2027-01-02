@@ -1640,7 +1640,7 @@ pub(crate) fn charge_packed_row_readings(
                 let details = reading
                     .repeated
                     .iter()
-                    .map(|(id, offset)| format!("id {id} at byte {offset}"))
+                    .map(|(id, offset)| format!("id {id} at byte {}", checked_offset_sum(base, *offset)))
                     .collect::<Vec<_>>()
                     .join(", ");
                 crate::loss::CreoLossCode::SurfaceRowRepeated.note(format!(

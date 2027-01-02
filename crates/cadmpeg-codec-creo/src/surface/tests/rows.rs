@@ -64,6 +64,31 @@ fn decode_reports_rows_that_share_one_surface_id() {
 }
 
 #[test]
+fn repeated_surface_row_reports_file_offset_when_base_is_nonzero() {
+    let mut payload = b"srf_array\0\xf8\x02".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0, 0x0f, 0xe3]);
+    payload.extend_from_slice(&[7, 0x24, 5, 0x01, 0, 0, 0x0f, 0xe3]);
+    let (_, readings) = crate::surface::rows_with_packed_readings(&payload);
+    let mut losses = Vec::new();
+    crate::container::charge_packed_row_readings(100, readings, &mut losses);
+    let repeated: Vec<_> = losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::CreoLossCode::SurfaceRowRepeated.kind())
+        .collect();
+    assert_eq!(repeated.len(), 1);
+    assert!(
+        repeated[0].message.contains("id 7 at byte 112"),
+        "{}",
+        repeated[0].message
+    );
+    assert!(
+        repeated[0].message.contains("id 7 at byte 120"),
+        "{}",
+        repeated[0].message
+    );
+}
+
+#[test]
 fn decode_reports_a_refused_prototype_field_of_a_cross_section() {
     let mut payload = b"Sld_Xsections\0srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x24, 4, 0x01, 0, 0]);

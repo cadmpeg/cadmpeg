@@ -66,6 +66,7 @@ impl<'a> Index<'a> {
                 .or_default()
                 .push(Reference::of(row));
         }
+        let mut first_occurrence_pos: BTreeMap<Vec<String>, usize> = BTreeMap::new();
         for (position, row) in source_rows(
             definition.get("rootAssembly").unwrap_or(&Value::Null),
             "occurrences",
@@ -92,25 +93,36 @@ impl<'a> Index<'a> {
             match path {
                 Ok(path) => match index.occurrences.entry(path) {
                     Entry::Occupied(entry) if *entry.get() == row => {
+                        let first_note = first_occurrence_pos
+                            .get(entry.key())
+                            .map_or_else(String::new, |pos| {
+                                format!(" (first declared at {definition_path}#/rootAssembly/occurrences/{pos})")
+                            });
                         report.push_coded(
                             &key(entry.key()),
                             OnshapeLossCode::AssemblyRecordRepeated,
                             format!(
-                                "occurrence path repeats at {definition_path}#/rootAssembly/occurrences/{position} with the same placement; retained the first placement"
+                                "occurrence path repeats at {definition_path}#/rootAssembly/occurrences/{position}{first_note} with the same placement; retained the first placement"
                             ),
                         );
                     }
                     Entry::Occupied(entry) => {
+                        let first_note = first_occurrence_pos
+                            .get(entry.key())
+                            .map_or_else(String::new, |pos| {
+                                format!(" (first declared at {definition_path}#/rootAssembly/occurrences/{pos})")
+                            });
                         report.give_up_as(
                             &format!("{definition_path}#/rootAssembly/occurrences/{position}"),
                             &key(entry.key()),
                             (Cause::Unreadable, OnshapeLossCode::AssemblyRecordRepeated),
                             format!(
-                                "occurrence path repeats at {definition_path}#/rootAssembly/occurrences/{position} with a different placement; retained the first placement"
+                                "occurrence path repeats at {definition_path}#/rootAssembly/occurrences/{position}{first_note} with a different placement; retained the first placement"
                             ),
                         );
                     }
                     Entry::Vacant(entry) => {
+                        first_occurrence_pos.insert(entry.key().clone(), position);
                         entry.insert(row);
                     }
                 },

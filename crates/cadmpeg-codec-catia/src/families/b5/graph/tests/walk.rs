@@ -180,6 +180,38 @@ fn a_stream_with_two_topology_graphs_reports_that_no_graph_is_selected() {
 }
 
 #[test]
+fn conflicting_duplicate_b5_object_ids_name_every_id() {
+    use crate::test_support::test_b5::append_b5_record;
+
+    let mut bytes = Vec::new();
+    let ids: Vec<u32> = (10..20).collect();
+    for &id in &ids {
+        append_b5_record(&mut bytes, 0x5f, id, &[1, 2, 3, 4]);
+        append_b5_record(&mut bytes, 0x5f, id, &[5, 6, 7, 8]);
+    }
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let frames = object_stream_frames(&bytes);
+    let _ =
+        super::super::topology_records_and_candidates(&bytes, &frames, None, Some(&mut refusal));
+    let notes = refusal.take_notes();
+    assert!(
+        notes.len() >= 2,
+        "10 ids should split into chunks of 8: {notes:?}"
+    );
+    let joined: String = notes
+        .iter()
+        .map(|n| n.message.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    for id in ids {
+        assert!(
+            joined.contains(&id.to_string()),
+            "missing id {id} in {joined}"
+        );
+    }
+}
+
+#[test]
 fn a_face_frame_without_a_face_payload_is_no_topology_root() {
     use crate::test_support::test_b5::{append_b5_record, b5_plane_payload};
 

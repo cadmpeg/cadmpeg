@@ -648,3 +648,33 @@ END-ISO-10303-21;
     assert!(!model.ir.model.tessellations.is_empty());
     assert!(model.body.transfer.geometry_transferred());
 }
+
+#[test]
+fn duplicate_mate_and_occurrence_name_first_position_and_code() {
+    let mut def = definition();
+    let occ = json!({"path":["occ1"],"transform":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]});
+    def["rootAssembly"]["occurrences"] = json!([occ.clone(), occ]);
+    let m = mate("dupMate", "REVOLUTE");
+    def["rootAssembly"]["features"] = json!([m.clone(), m]);
+    let bytes = edited(def, |_| {});
+    let (_, report) = decode(&bytes);
+    let losses = report.losses();
+    assert!(
+        losses.iter().any(|l| {
+            l.code.to_string() == "onshape/assembly.record-repeated"
+                && l.message.contains("mate identity repeats")
+                && l.message.contains("first declared at")
+                && l.message.contains("/features/0")
+        }),
+        "{losses:?}"
+    );
+    assert!(
+        losses.iter().any(|l| {
+            l.code.to_string() == "onshape/assembly.record-repeated"
+                && l.message.contains("occurrence path repeats")
+                && l.message.contains("first declared at")
+                && l.message.contains("/occurrences/0")
+        }),
+        "{losses:?}"
+    );
+}

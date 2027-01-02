@@ -5135,15 +5135,22 @@ fn topology_records_and_candidates(
         if let Some(refusal) = refusal {
             let mut ids: Vec<u32> = conflicting.into_iter().collect();
             ids.sort_unstable();
-            refusal.push_counted(
-                crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous,
-                cadmpeg_core::decode::u64_from_index(ids.len()),
-                format!(
-                    "{} duplicate B5 topology object id(s) carry conflicting payloads and were dropped: {}.",
-                    ids.len(),
-                    cadmpeg_core::text::NamedCount::of(&ids)
-                ),
-            );
+            let total = ids.len();
+            let total_u64 = cadmpeg_core::decode::u64_from_index(total);
+            for chunk in ids.chunks(8) {
+                let names = chunk
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                refusal.push_counted(
+                    crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous,
+                    total_u64,
+                    format!(
+                        "{total} duplicate B5 topology object id(s) carry conflicting payloads and were dropped: {names}."
+                    ),
+                );
+            }
         }
     }
     records.sort_unstable_by(|(left_end, left), (right_end, right)| {

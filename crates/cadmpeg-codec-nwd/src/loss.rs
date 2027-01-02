@@ -20,6 +20,7 @@ pub(crate) enum NwdLossCode {
     ClashTestsDecodePending,
     PropertyTablesDecodePending,
     ScanCapped,
+    SourceDialectUnverified,
 }
 }
 
@@ -65,6 +66,10 @@ impl NwdLossCode {
                 LossTaxonomy::AttributesNotTransferred,
             ),
             Self::ScanCapped => ("scan.capped", LossTaxonomy::MetadataNotTransferred),
+            Self::SourceDialectUnverified => (
+                "source.dialect-unverified",
+                LossTaxonomy::SourceDialectUnverified,
+            ),
         }
     }
 
@@ -122,6 +127,10 @@ mod tests {
                 "property-tables.decode-pending",
             ),
             (NwdLossCode::ScanCapped, "scan.capped"),
+            (
+                NwdLossCode::SourceDialectUnverified,
+                "source.dialect-unverified",
+            ),
         ];
         assert_eq!(NwdLossCode::ALL.len(), expected.len());
         let mut seen = BTreeSet::new();

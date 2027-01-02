@@ -392,6 +392,11 @@ fn recovers_truncated_lcustream_under_nwd_unknown_with_losses() {
         .report()
         .losses
         .iter()
+        .any(|l| NwdLossCode::SourceDialectUnverified.matches(l)));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
         .any(|l| NwdLossCode::HeaderUnreadable.matches(l)));
 }
 

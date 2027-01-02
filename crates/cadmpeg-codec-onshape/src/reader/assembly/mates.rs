@@ -72,7 +72,7 @@ pub(super) fn project(
             return Ok(());
         }
     };
-    let mut kept = BTreeMap::<JointId, &Value>::new();
+    let mut kept = BTreeMap::<JointId, (usize, &Value)>::new();
     for (position, feature) in features.iter().enumerate() {
         if !structure.admit_mate_work()? {
             break;
@@ -104,13 +104,19 @@ pub(super) fn project(
         match mate(structure, feature, path, suppressed) {
             Ok(mut mate) => {
                 if !structure.joint_ids.insert(mate.id.clone()) {
-                    if kept.get(&mate.id) == Some(&feature) {
+                    let (first_pos, same) = kept
+                        .get(&mate.id)
+                        .map_or((None, false), |&(pos, first)| (Some(pos), first == feature));
+                    let first_note = first_pos.map_or_else(String::new, |pos| {
+                        format!(" (first declared at {source}/features/{pos})")
+                    });
+                    if same {
                         structure.mate_loss(
                             &mut notes,
                             native,
-                            OnshapeLossCode::MateUnsupported,
+                            OnshapeLossCode::AssemblyRecordRepeated,
                             format!(
-                                "mate identity repeats at {source}/features/{position} with the same content; retained the first joint"
+                                "mate identity repeats at {source}/features/{position}{first_note} with the same content; retained the first joint"
                             ),
                         )?;
                     } else {
@@ -119,13 +125,13 @@ pub(super) fn project(
                             native,
                             (Cause::Unreadable, OnshapeLossCode::AssemblyRecordRepeated),
                             format!(
-                                "mate identity repeats at {source}/features/{position} with different content; retained the first joint"
+                                "mate identity repeats at {source}/features/{position}{first_note} with different content; retained the first joint"
                             ),
                         );
                     }
                     continue;
                 }
-                kept.insert(mate.id.clone(), feature);
+                kept.insert(mate.id.clone(), (position, feature));
                 if let Err(reason) = super::super::boolean_field(feature, "suppressed") {
                     structure.mate_loss(
                         &mut notes,

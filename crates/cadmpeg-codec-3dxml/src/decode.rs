@@ -297,6 +297,7 @@ struct ProductStructureStats {
     dangling_links: u64,
     cyclic_links: u64,
     duplicate_refs: Vec<(String, usize)>,
+    missing_refs: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -802,16 +803,33 @@ fn build_product_structure(
         }
     }
     let mut reps_by_owner: BTreeMap<&str, Vec<&RepRefRecord>> = BTreeMap::new();
-    for inst_rep in &inventory.rep_instances {
-        if let (Some(owner), Some(target)) = (
+    for (position, inst_rep) in inventory.rep_instances.iter().enumerate() {
+        let (Some(owner), Some(target)) = (
             inst_rep.aggregated_by.as_deref(),
             inst_rep.instance_of.as_deref(),
-        ) {
-            if let Some(rep) = rep_by_id.get(target) {
-                reps_by_owner.entry(owner).or_default().push(*rep);
-            } else {
-                increment_u64(&mut stats.dangling_links);
-            }
+        ) else {
+            increment_u64(&mut stats.dangling_links);
+            stats.missing_refs.push(format!(
+                "representation instance `{}` at index {position} lacks IsAggregatedBy or IsInstanceOf",
+                inst_rep.id
+            ));
+            continue;
+        };
+        if !id_to_index.contains_key(owner) {
+            increment_u64(&mut stats.dangling_links);
+            stats.missing_refs.push(format!(
+                "representation instance `{}` at index {position} names missing owner `{owner}`",
+                inst_rep.id
+            ));
+        }
+        if let Some(rep) = rep_by_id.get(target) {
+            reps_by_owner.entry(owner).or_default().push(*rep);
+        } else {
+            increment_u64(&mut stats.dangling_links);
+            stats.missing_refs.push(format!(
+                "representation instance `{}` at index {position} names missing representation `{target}`",
+                inst_rep.id
+            ));
         }
     }
 
@@ -922,12 +940,20 @@ fn build_product_structure(
             (inst.aggregated_by.as_deref(), inst.instance_of.as_deref())
         else {
             increment_u64(&mut stats.dangling_links);
+            stats.missing_refs.push(format!(
+                "product instance `{}` at index {ordinal} lacks IsAggregatedBy or IsInstanceOf",
+                inst.id
+            ));
             continue;
         };
         let (Some(&parent_idx), Some(&child_idx)) =
             (id_to_index.get(parent_id), id_to_index.get(child_id))
         else {
             increment_u64(&mut stats.dangling_links);
+            stats.missing_refs.push(format!(
+                "product instance `{}` at index {ordinal} names unresolved parent `{parent_id}` or child `{child_id}`",
+                inst.id
+            ));
             continue;
         };
         // CADIR forbids cycles and forbids any occurrence from placing the root definition.
@@ -952,10 +978,13 @@ fn build_product_structure(
         adjacency[parent_idx].push(child_idx);
         let occ_pos = ir.model.occurrences.len();
         ir.model.occurrences.push(occurrence);
-        graph
-            .occ_index_by_xml_id
-            .entry(inst.id.clone())
-            .or_insert(occ_pos);
+        if graph.occ_index_by_xml_id.contains_key(inst.id.as_str()) {
+            stats
+                .duplicate_refs
+                .push((format!("product instance `{}`", inst.id), ordinal));
+        } else {
+            graph.occ_index_by_xml_id.insert(inst.id.clone(), occ_pos);
+        }
     }
 
     for def in &mut defs {
@@ -1587,6 +1616,12 @@ fn emit_losses(
             .join(", ");
         losses.push(ThreeDxmlLossCode::ProductStructureIncomplete.note(format!(
             "kept the first declaration and omitted duplicate product structure record(s): {details}"
+        )));
+    }
+    if !structure_stats.missing_refs.is_empty() {
+        losses.push(ThreeDxmlLossCode::ProductStructureIncomplete.note(format!(
+            "unresolved product structure reference(s): {}",
+            structure_stats.missing_refs.join(", ")
         )));
     }
 

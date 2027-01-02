@@ -477,8 +477,13 @@ fn record_pending_losses(
     }
 
     let has_opaque_payload = scan.body_len > 0 || !scan.zlib_streams.is_empty();
-    if dialect == NwdDialect::Unknown && !has_opaque_payload {
-        return;
+    if dialect == NwdDialect::Unknown {
+        losses.push(NwdLossCode::SourceDialectUnverified.note(
+            "Navisworks header is not a canonical verified dialect; read with residual framing",
+        ));
+        if !has_opaque_payload {
+            return;
+        }
     }
 
     if scan.subsystems.has_scene_graph() || (header.canonical && has_opaque_payload) {

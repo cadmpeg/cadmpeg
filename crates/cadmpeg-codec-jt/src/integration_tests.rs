@@ -512,7 +512,61 @@ fn missing_child_and_duplicate_lsg_object_ids_are_reported() {
     assert!(
         notes
             .iter()
-            .any(|m| m.contains("node #7") && m.contains("at bytes")),
+            .any(|m| m.contains("node #7") && m.contains("decompressed LSG bytes")),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn duplicate_segment_guid_and_property_table_entry_are_reported() {
+    let mut lsg = Vec::new();
+    let root = jt9_group_node(0, &[], &[]);
+    push_element(&mut lsg, GROUP_NODE_TYPE, 1, 1, &root);
+    push_end_marker(&mut lsg);
+    lsg.extend_from_slice(&encode_property_table(&[(1, &[(2, 3)]), (1, &[(4, 5)])]));
+
+    let doc = build_jt_document(
+        "Version 9.5 JT",
+        ByteOrder::Little,
+        LSG_GUID,
+        &[
+            RawSegment {
+                segment_id: LSG_GUID,
+                segment_type: 1,
+                payload: zlib_envelope(&lsg),
+            },
+            RawSegment {
+                segment_id: XT_GUID,
+                segment_type: 17,
+                payload: zlib_envelope(b"parasolid1"),
+            },
+            RawSegment {
+                segment_id: XT_GUID,
+                segment_type: 17,
+                payload: zlib_envelope(b"parasolid2"),
+            },
+        ],
+        false,
+    );
+    let decoded = decode_bytes(&doc);
+    let notes: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|note| note.code.to_string() == JtLossCode::SceneLsgMalformed.full_code())
+        .map(|note| note.message.as_str())
+        .collect();
+    assert!(
+        notes
+            .iter()
+            .any(|m| m.contains("property-table entry for element #1")),
+        "{notes:?}"
+    );
+    assert!(
+        notes.iter().any(|m| m.contains(&format!(
+            "segment {}",
+            cadmpeg_core::text::lower_hex(&XT_GUID)
+        ))),
         "{notes:?}"
     );
 }
