@@ -1196,7 +1196,7 @@ fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
         return Ok(());
     }
     let pool_cap = workers.min(total_chunks);
-    let pool = std::sync::Mutex::new(Vec::<Vec<u8>>::with_capacity(pool_cap));
+    let pool = std::sync::Mutex::new(Vec::<Vec<u8>>::new());
     let mut outcome: Result<(), CanonicalJsonError> = Ok(());
     let window_items = workers
         .checked_mul(2_usize)

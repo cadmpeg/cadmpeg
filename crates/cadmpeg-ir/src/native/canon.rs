@@ -68,7 +68,7 @@ fn write_json_str(out: &mut Vec<u8>, text: &str) -> serde_json::Result<()> {
     let bytes = text.as_bytes();
     if bytes.iter().all(|&b| b >= 0x20 && b != b'"' && b != b'\\') {
         if let Some(needed) = bytes.len().checked_add(2) {
-            out.reserve(needed);
+            drop(out.try_reserve(needed));
         }
         out.push(b'"');
         out.extend_from_slice(bytes);

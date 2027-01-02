@@ -90,7 +90,7 @@ impl PrettyRecords<'_, '_> {
             CHUNK_BYTES,
         );
         let workers = workers.min(chunks.len());
-        let pool = std::sync::Mutex::new(Vec::<String>::with_capacity(workers));
+        let pool = std::sync::Mutex::new(Vec::<String>::new());
         let Some(window_items) = workers.checked_mul(4) else {
             serial(&mut seq, records)?;
             return seq.end();

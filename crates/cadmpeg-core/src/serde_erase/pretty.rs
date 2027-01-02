@@ -162,7 +162,7 @@ impl PrettySink for Vec<u8> {
     #[inline]
     fn write_json_str(&mut self, value: &str) -> Result<(), serde_json::Error> {
         if !needs_json_escape(value.as_bytes()) {
-            self.reserve(value.len() + 2);
+            drop(self.try_reserve(value.len() + 2));
             self.push(b'"');
             self.extend_from_slice(value.as_bytes());
             self.push(b'"');
