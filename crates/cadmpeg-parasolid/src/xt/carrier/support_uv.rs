@@ -1236,16 +1236,16 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
 
 type StatedLane = (ProceduralCurveId, usize, PcurveGeometry);
 
-/// Whether `pcurve` holds each point of the chart `samples` on `geometry`
-/// within the linear resolution. `None` where the work ends first or a point
-/// has no value.
-fn lane_holds_chart_points(
+/// The largest distance of `pcurve` on `geometry` from a point of the chart
+/// `samples`. `None` where the work ends first or a point has no value.
+fn lane_chart_distance(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     (surface, geometry): (&SurfaceId, &SurfaceGeometry),
     pcurve: &PcurveGeometry,
     samples: &ChartSamples,
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<bool>, cadmpeg_core::CodecError> {
+) -> Result<Option<f64>, cadmpeg_core::CodecError> {
+    let mut largest = 0.0_f64;
     for (parameter, point) in samples.parameters().into_iter().zip(samples.points()) {
         let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::pcurve_uv(geometry_budget.ctx, pcurve, parameter),
@@ -1265,22 +1265,21 @@ fn lane_holds_chart_points(
         else {
             return Ok(None);
         };
-        if Point3::distance(actual, point) > LINEAR_RESOLUTION_MM {
-            return Ok(Some(false));
-        }
+        largest = largest.max(Point3::distance(actual, point));
     }
-    Ok(Some(true))
+    Ok(Some(largest))
 }
 
-/// The lanes on solved supports for which `selected` takes the side and the
-/// answer of [`lane_holds_chart_points`]. Each check has `lane_work` work units
-/// of its own, so it takes nothing from the completion.
+/// The lanes on solved supports for which `selected` takes the side, and `holds`
+/// the distance of [`lane_chart_distance`] and the fit tolerance of the chart.
+/// Each check has `lane_work` work units of its own, so it takes nothing from
+/// the completion.
 fn solved_support_lanes(
     ir: &CadIr,
     pending: &[PendingExt11SupportUv],
     (geometry_budget, lane_work): (&GeometryWorkBudget<'_>, usize),
     selected: impl Fn((&ProceduralCurveId, usize)) -> bool,
-    holds: bool,
+    holds: impl Fn(f64, f64) -> bool,
 ) -> Result<Vec<StatedLane>, cadmpeg_core::CodecError> {
     let mut lanes = Vec::new();
     if pending.is_empty() {
@@ -1311,14 +1310,14 @@ fn solved_support_lanes(
             else {
                 continue;
             };
-            let answer = lane_holds_chart_points(
+            let distance = lane_chart_distance(
                 &index,
                 (surface, geometry),
                 &pcurve.geometry,
                 samples,
                 &geometry_budget.phase(lane_work),
             )?;
-            if answer == Some(holds) {
+            if distance.is_some_and(|distance| holds(distance, *fit_tolerance)) {
                 lanes.push((procedural_id.clone(), side, pcurve.geometry.clone()));
             }
         }
@@ -1327,14 +1326,21 @@ fn solved_support_lanes(
 }
 
 /// The admitted lanes on solved supports that leave a chart point by more than
-/// the linear resolution. The completion looks for a lane that holds the
-/// points.
+/// the linear resolution and stay within the fit tolerance. The completion looks
+/// for a lane that holds the points. A lane beyond the fit tolerance was not
+/// admitted against the chart, so the completion leaves it as it is.
 fn lanes_off_chart_points(
     ir: &CadIr,
     pending: &[PendingExt11SupportUv],
     work: (&GeometryWorkBudget<'_>, usize),
 ) -> Result<Vec<StatedLane>, cadmpeg_core::CodecError> {
-    solved_support_lanes(ir, pending, work, |_| true, false)
+    solved_support_lanes(
+        ir,
+        pending,
+        work,
+        |_| true,
+        |distance, fit_tolerance| distance > LINEAR_RESOLUTION_MM && distance <= fit_tolerance,
+    )
 }
 
 /// Puts the lanes `stored` of [`lanes_off_chart_points`] back where the
@@ -1351,11 +1357,16 @@ fn restore_lanes_off_chart_points(
     }
     let sides: BTreeSet<(&ProceduralCurveId, usize)> =
         stored.iter().map(|(id, side, _)| (id, *side)).collect();
-    let better: BTreeSet<(ProceduralCurveId, usize)> =
-        solved_support_lanes(ir, pending, work, |side| sides.contains(&side), true)?
-            .into_iter()
-            .map(|(id, side, _)| (id, side))
-            .collect();
+    let better: BTreeSet<(ProceduralCurveId, usize)> = solved_support_lanes(
+        ir,
+        pending,
+        work,
+        |side| sides.contains(&side),
+        |distance, _| distance <= LINEAR_RESOLUTION_MM,
+    )?
+    .into_iter()
+    .map(|(id, side, _)| (id, side))
+    .collect();
     stored.retain(|(id, side, _)| !better.contains(&(id.clone(), *side)));
     for (procedural_id, side, _) in &stored {
         raises.forget_chart_completed(procedural_id, *side);
