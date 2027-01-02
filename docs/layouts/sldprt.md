@@ -5031,7 +5031,7 @@ Parsed by:
 
 ## `component_profile_source_placements`
 
-Spec §2 · layout: byte offsets · size: 85 B
+Spec §2 · layout: byte offsets · size: 89 B
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs`
@@ -5044,6 +5044,7 @@ Parsed by:
 | 45 | 4 | `source` | `u32` | little | spec | Other unextended children place the source record at prefix +45 |
 | 69 | 4 | `extended_source` | `u32` | little | spec | the source record starts at prefix +69 or at prefix +81 |
 | 81 | 4 | `late_extended_source` | `u32` | little | spec | the source record starts at prefix +69 or at prefix +81 |
+| 85 | 4 | `versioned_source` | `u32` | little | spec | a u32 version word at prefix +81 and a complete source record at prefix +85 |
 
 Unstated regions:
 

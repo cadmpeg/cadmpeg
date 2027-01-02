@@ -897,3 +897,25 @@ fn a_sketch_refers_to_an_entity_of_a_block_by_its_identifier() {
     assert_eq!(blocks(0), Some(vec![651, 699]));
     assert_eq!(blocks(-1), None);
 }
+
+#[test]
+fn a_loop_component_names_its_face_and_the_faces_around_it() {
+    let ctx = service_decode_context();
+    let bytes = [0; 64];
+    for (entries, kept) in [(3, true), (4, false)] {
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let [from, _] = reader.hop_marks();
+        for (at, face) in [(20, 9_u32), (30, 3), (40, 4)] {
+            reader.p = at;
+            let own = face.to_le_bytes().to_vec();
+            reader.note_id_rep("moFromSktEntSurfIdRep_c", 42, 7, own);
+        }
+        reader.note_loop_ref(12, entries, from);
+        let entity = reader.entity("moCompLoop_c", 10, &V::None);
+        let faces = entity.map(|entity| match entity {
+            WalkedEntity::Loop(hops) => hops.iter().map(|hop| hop.own[0]).collect::<Vec<_>>(),
+            _ => panic!("a loop"),
+        });
+        assert_eq!(faces, kept.then(|| vec![9, 3, 4]));
+    }
+}
