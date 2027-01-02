@@ -765,7 +765,7 @@ fn swept_chart_matches_model_evaluator_and_clears_for_offsets() {
     use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
     use cadmpeg_ir::geometry::Surface;
     use cadmpeg_ir::ids::SurfaceId;
-    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::scalar::FiniteReal;
 
     let placement_transform = Transform::affine([
         [-2.0, 0.3, 0.0, 10.0],
@@ -834,15 +834,10 @@ fn swept_chart_matches_model_evaluator_and_clears_for_offsets() {
         ProceduralSurfaceId::mint("test:model:surface-construction#offset-sweep").unwrap();
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         offset_construction.clone(),
-        ProceduralSurfaceDefinition::Offset(
-            OffsetSurfaceConstruction::try_new(
-                support_surface,
-                Length::new(2.0).unwrap(),
-                false,
-                None,
-            )
-            .unwrap(),
-        ),
+        ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+            support_surface,
+            FiniteReal::new(2.0).unwrap(),
+        )),
         None,
     ));
     ir.geometry.surfaces.push(Surface::new(
@@ -920,6 +915,7 @@ fn sweep_orientation_charges_one_eval_along_v_while_moments_use_quadrature() {
             reach: 20.0,
             active,
             exact_orientation: true,
+            span_bases: None,
         };
         let flux = frame.loop_flux(&eval, &resolved, -4.0, None).unwrap();
         (flux, pass.used())
