@@ -20,7 +20,6 @@ use crate::loss::WireLossCode;
 
 /// Length of the opaque leading prefix preceding the product banner at `0x0C`.
 pub(crate) const PREFIX_LEN: usize = 0x0C;
-const PREFIX_HEX_LEN: usize = PREFIX_LEN * 2;
 /// Start offset of the ASCII product banner field.
 pub(crate) const PRODUCT_OFFSET: usize = PREFIX_LEN;
 /// Length of the product banner field (`0x0C..0x24`).
