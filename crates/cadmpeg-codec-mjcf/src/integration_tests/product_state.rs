@@ -4,7 +4,9 @@
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::CadIr;
-use cadmpeg_test_support::product_state::{self, documents, Extent};
+use cadmpeg_test_support::product_state::{
+    self, assert_marks_named, documents, partly_stated, Extent,
+};
 
 use crate::MjcfCodec;
 
@@ -160,21 +162,39 @@ fn a_component_without_a_placement_stands_at_the_origin_of_its_owner_with_a_loss
     assert!(codes.contains(&"placement.assumed".to_owned()));
 }
 
-/// The configuration that suppresses `tall-1` is marked, so what it states of
-/// `tall-1` is not known (`cadir-v11.md` §5.11).
+/// The configuration that suppresses `tall-1` is marked, so what else it
+/// states of an instance is not known (`cadir-v11.md` §5.11).
 #[test]
-fn a_state_that_the_document_states_in_part_shows_its_base_values_with_a_loss() {
+fn a_state_that_the_document_states_in_part_is_named_in_one_loss() {
     let mut stated = documents()
         .into_iter()
         .find(|stated| stated.name == "suppressed by the active configuration")
         .expect("the document");
     product_state::mark(&mut stated.ir, "open");
     let (extents, codes) = written(&stated.ir);
-    let [(_, base)] = stated.named.as_slice() else {
-        panic!("the state without overrides")
-    };
-    assert_eq!(extents, product_state::extents(base));
-    let open = codes.iter().filter(|code| *code == "state.unresolved");
-    assert_eq!(open.count(), 1);
-    assert!(!codes.contains(&"component.absent".to_owned()));
+    assert_eq!(extents, product_state::extents(&stated.current));
+    for code in ["state.unresolved", "component.absent"] {
+        let charged = codes.iter().filter(|held| *held == code);
+        assert_eq!(charged.count(), 1, "{code}");
+    }
+}
+
+/// A marked record leaves values open and keeps what it states
+/// (`cadir-v11.md` §3.4), so the model shows what the document without the
+/// marks shows.
+#[test]
+fn a_document_with_marked_records_shows_what_they_state_with_a_loss_for_each() {
+    for (stated, marked) in partly_stated() {
+        if stated.name == UNSTATED {
+            continue;
+        }
+        let at = format!("{}: {marked:?}", stated.name);
+        let (extents, _) = written(&stated.ir);
+        assert_eq!(extents, product_state::extents(&stated.current), "{at}");
+        let losses = |ir: &CadIr| {
+            let plan = Encoder::plan(&MjcfCodec, EncodeInput::new(ir, None)).expect("plan");
+            plan.report().losses.clone()
+        };
+        assert_marks_named(&stated.ir, losses, &at);
+    }
 }

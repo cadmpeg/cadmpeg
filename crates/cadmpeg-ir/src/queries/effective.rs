@@ -44,7 +44,7 @@ use crate::ids::TessellationId;
 use crate::ids::{AppearanceId, BodyId, Identity, OccurrenceId, ProductDefinitionId, VertexId};
 use crate::presentation::{hidden_layers, PresentationItem, PresentationLayer};
 use crate::products::{InstanceState, Occurrence, ProductDefinition};
-use crate::queries::resolve::{marked_arrangement, ParameterOverrides};
+use crate::queries::resolve::{InForce, ParameterOverrides};
 use crate::references::InstanceTarget;
 use crate::tessellation::Tessellation;
 use crate::topology::owners::EntityOwners;
@@ -186,10 +186,27 @@ pub(crate) struct PathResolver<'a> {
     /// would: another one, or the base.
     requested: Option<(&'a ProductDefinitionId, Option<&'a ConfigurationId>)>,
     outer: Option<&'a DesignScope>,
-    /// A marked arrangement in force states what it holds, as one that is
-    /// stated in full does, and leaves no path open.
-    marked_apply: bool,
+    past: Past,
     index: Option<Index<'a>>,
+}
+
+/// The marked records that a resolver passes: they leave no path open. What a
+/// marked record states applies for each resolver.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Past {
+    Nothing,
+    Arrangements,
+    Marks,
+}
+
+impl Past {
+    fn holds(self, reason: Unsettled<'_>) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Arrangements => matches!(reason, Unsettled::Arrangement(_)),
+            Self::Marks => reason.is_mark(),
+        }
+    }
 }
 
 /// The records of a document by identity, for a walk over all of them.
@@ -277,16 +294,24 @@ impl<'a> PathResolver<'a> {
             passed_over: Cell::new(false),
             requested: None,
             outer: None,
-            marked_apply: false,
+            past: Past::Nothing,
             index: None,
         }
     }
 
-    /// A resolver that applies each marked arrangement as one that is stated
-    /// in full.
-    pub(crate) fn applying_marked(ir: &'a CadIr) -> Self {
+    /// A resolver that takes each marked arrangement as one that is stated in
+    /// full.
+    pub(crate) fn past_arrangements(ir: &'a CadIr) -> Self {
         Self {
-            marked_apply: true,
+            past: Past::Arrangements,
+            ..Self::of(ir)
+        }
+    }
+
+    /// A resolver that takes each marked record as one that is stated in full.
+    fn past_marks(ir: &'a CadIr) -> Self {
+        Self {
+            past: Past::Marks,
             ..Self::of(ir)
         }
     }
@@ -506,9 +531,6 @@ impl CadIr {
             Some(prototype) => resolver.arranged_below(&levels, &ids, prototype),
             None => Vec::new(),
         };
-        if let Some(marked) = marked_arrangement(&used) {
-            return Err(marked.into());
-        }
         let arrangements =
             (self.design).arrangements_in_force(reached.prototype, configuration, &used)?;
         let below = ConfiguredLevels {
@@ -984,13 +1006,13 @@ impl<'a> DisplayQueries<'a> {
     }
 
     /// The colour of the statement that holds at `target` (§4). Where a marked
-    /// arrangement leaves it open, the held colour is the one that holds with
-    /// what the marked arrangements in force on the path state.
+    /// record leaves it open, the held colour is the one that holds with what
+    /// the marked records on the path state.
     ///
     /// # Errors
     ///
-    /// As [`CadIr::effective_visibility`], except where only marked
-    /// arrangements leave the colour open.
+    /// As [`CadIr::effective_visibility`], except where only marked records
+    /// leave the colour open.
     pub fn color<'t>(
         &'t self,
         target: &'t InstanceTarget<AppearanceTarget>,
@@ -1004,12 +1026,10 @@ impl<'a> DisplayQueries<'a> {
             Err(refusal) => refusal,
         };
         let path = target.path.as_ref();
-        let Some(reason @ Unsettled::Arrangement(_)) =
-            path.and_then(|path| resolver.levels(path).err())
-        else {
+        let Some(reason) = path.and_then(|path| resolver.levels(path).err()) else {
             return Err(refusal);
         };
-        match self.resolved_color(&PathResolver::applying_marked(self.ir), target) {
+        match self.resolved_color(&PathResolver::past_marks(self.ir), target) {
             Ok(held) => Ok(Standing::Open { held, reason }),
             Err(_) => Err(refusal),
         }
@@ -1053,11 +1073,11 @@ impl<'a> DisplayQueries<'a> {
             .map_or(&[][..], |path| path.0.as_slice());
         let mut resolved_target = target.clone();
         resolved_target.state = state;
-        // Below a marked arrangement a target keeps the state that it names,
+        // Below a marked record a target keeps the state that it names,
         // also where `None` reaches the same one (§8).
         let shown = (levels.as_ref())
             .and_then(|levels| levels.last())
-            .filter(|_| resolver.marked_apply && resolved_target.state.is_none())
+            .filter(|_| resolver.past != Past::Nothing && resolved_target.state.is_none())
             .and_then(|last| (self.ir.design.design_scope(last.prototype)).or(last.scope));
         let names_shown = |state: &StateRef| {
             shown.is_some_and(|scope| {
@@ -1318,7 +1338,7 @@ impl<'a> PathResolver<'a> {
             }
             return parent.configuration;
         };
-        if scope.unstated.is_some() {
+        if scope.unstated.is_some() && self.past != Past::Marks {
             self.passed_over.set(true);
         }
         match self.selected_configuration(parent, stated) {
@@ -1480,22 +1500,19 @@ impl<'a> PathResolver<'a> {
             (None, None) => scope.and_then(|scope| scope.active_configuration.as_ref()),
             (None, Some(parent)) => self.applies_below(parent, stated, scope),
         };
-        let chain = match configuration {
-            Some(configuration) => self.design.configuration_chain(configuration),
-            None => Ok(Vec::new()),
-        };
-        let (chain, unchained) = match chain {
-            Ok(chain) => (chain, None),
-            Err(reason) => (Vec::new(), Some(reason)),
-        };
-        let (arrangements, unarranged) = self.arranged_for(levels, ids, scope, configuration);
+        let InForce {
+            chain,
+            arrangements,
+            open_by,
+        } = self.in_force_for(levels, ids, scope, configuration);
         let above = levels.last().and_then(|parent| parent.unsettled);
+        let mut open_by = open_by.into_iter();
         Below {
             scope,
             configuration,
             arrangements,
             chain,
-            unsettled: above.or(unchained).or(unarranged),
+            unsettled: above.or_else(|| open_by.find(|reason| !self.past.holds(*reason))),
         }
     }
 
@@ -1538,50 +1555,36 @@ impl<'a> PathResolver<'a> {
         nested
     }
 
-    /// The arrangements in force for the occurrences of `scope` below the last
-    /// of `levels`, in `configuration`. Where its scope is its parent's
-    /// prototype: per kind, the one a `nested` entry of an arrangement in force
-    /// above names for the parent instance, the outermost entry first, else the
-    /// one its parent occurrence uses for the prototype, else the one in force
-    /// in the configuration that applies to it. Where the scope spans its
-    /// parent's prototype, those of the parent, which stands in the same
-    /// instance of the scope's definition (§4, §5.1, §5.11).
-    ///
-    /// With them, what leaves open which values they state. Where that is the
-    /// scope, a configuration, or an arrangement that one of the two puts in
-    /// force, the arrangements that the two put in force are left out. For a
-    /// resolver that [applies](Self::applying_marked) the marked ones, a mark
-    /// of an arrangement leaves nothing out and nothing open.
-    fn arranged_for(
+    /// What `configuration` puts in force for the occurrences of `scope` below
+    /// the last of `levels`. Where the scope is that of its parent's prototype,
+    /// the arrangements are, per kind, the one a `nested` entry of an
+    /// arrangement in force above names for the parent instance, the outermost
+    /// entry first, else the one its parent occurrence uses for the prototype,
+    /// else the one in force in the configuration that applies to it. Where the
+    /// scope spans its parent's prototype, they are those of the parent, which
+    /// stands in the same instance of the scope's definition (§4, §5.1, §5.11).
+    fn in_force_for(
         &self,
         levels: &[Level<'a>],
         ids: &[&OccurrenceId],
         scope: Option<&'a DesignScope>,
         configuration: Option<&'a ConfigurationId>,
-    ) -> (Vec<&'a Arrangement>, Option<Unsettled<'a>>) {
+    ) -> InForce<'a, 'a> {
         let Some(scope) = scope else {
-            return (Vec::new(), None);
+            return self.design.stated_chain(configuration);
         };
         let spanned = levels.last().filter(|parent| {
             parent.prototype != &scope.definition
                 && (parent.scope).is_some_and(|held| held.definition == scope.definition)
         });
         if let Some(parent) = spanned {
-            return (parent.arrangements.clone(), None);
+            return InForce {
+                arrangements: parent.arrangements.clone(),
+                ..self.design.stated_chain(configuration)
+            };
         }
         let used = self.arranged_below(levels, ids, scope);
-        let (in_force, marked) = if self.marked_apply {
-            let named = (self.design).arrangements_named(&scope.definition, configuration, &used);
-            (named, None)
-        } else {
-            let settled =
-                (self.design).arrangements_in_force(&scope.definition, configuration, &used);
-            (settled, marked_arrangement(&used))
-        };
-        match in_force {
-            Ok(in_force) => (in_force, marked),
-            Err(reason) => (used, Some(reason)),
-        }
+        (self.design).in_force(&scope.definition, configuration, &used)
     }
 
     /// The arrangements of `scope` that the occurrences `above` name for the

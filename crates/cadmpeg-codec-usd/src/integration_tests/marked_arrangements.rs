@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The display colours of a mesh below an arrangement that the document
-//! states in part only (CADIR v11 §5.11, Unstated values).
+//! The display colours of a mesh below an arrangement where the document
+//! states it, or what puts it in force, in part only (CADIR v11 §5.11,
+//! Unstated values).
 
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::design::configuration::{
     AppearancePrecedence, Arrangement, ArrangementAppearance, ArrangementKind, ArrangementRef,
-    InstanceAppearance, NestedArrangement, Overrides,
+    DesignConfiguration, InstanceAppearance, NestedArrangement, Overrides,
 };
-use cadmpeg_ir::design::ids::ArrangementId;
+use cadmpeg_ir::design::ids::{ArrangementId, ConfigurationId};
 use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::ids::{AppearanceId, BodyId, OccurrenceId, ProductDefinitionId};
@@ -16,16 +17,17 @@ use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::{Body, BodyKind, Color, Unstated};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::ids::mint;
-use cadmpeg_test_support::losses::charged;
+use cadmpeg_test_support::product_state::assert_marks_named;
 
 use crate::test_support::{decode, encode};
 
 /// What a change of the document does, with the change.
 type Step = (&'static str, fn(&mut Placed));
 
-/// The way in which the marked arrangement `partial` of `Sub` comes into
-/// force for the one instance of `Sub`.
-const WAYS: [Step; 3] = [
+/// The way in which the arrangement `partial` of `Sub` comes into force for
+/// the one instance of `Sub`. It is marked, or the scope or the configuration
+/// that names it is.
+const WAYS: [Step; 7] = [
     ("the occurrence uses it", |placed| {
         placed.ir.scope_entry(&placed.root).occurrences.insert(
             placed.sub.clone(),
@@ -51,6 +53,39 @@ const WAYS: [Step; 3] = [
         let scope = placed.ir.scope_entry(&placed.sub_definition);
         scope.active_arrangements.insert(partial());
     }),
+    ("its active configuration names it", |placed| {
+        placed.configure();
+    }),
+    ("its marked scope names it", |placed| {
+        placed.partial().unstated = None;
+        let scope = placed.ir.scope_entry(&placed.sub_definition);
+        scope.active_arrangements.insert(partial());
+        scope.unstated = Some(Unstated::Members);
+    }),
+    ("its marked active configuration names it", |placed| {
+        placed.partial().unstated = None;
+        placed.configure().unstated = Some(Unstated::Members);
+    }),
+    (
+        "the marked parent of its configuration names it",
+        |placed| {
+            placed.partial().unstated = None;
+            let parent = placed.configure();
+            parent.unstated = Some(Unstated::Members);
+            let child: ConfigurationId = mint("test:usd:configuration#child");
+            let configuration = DesignConfiguration {
+                parent: Some(parent.id.clone()),
+                ..DesignConfiguration::new(
+                    child.clone(),
+                    placed.sub_definition.clone(),
+                    Overrides::default(),
+                )
+            };
+            placed.ir.design.configurations.push(configuration);
+            let scope = placed.ir.scope_entry(&placed.sub_definition);
+            scope.active_configuration = Some(child);
+        },
+    ),
 ];
 
 /// What states the colour red for the mesh.
@@ -161,6 +196,23 @@ impl Placed {
         }
     }
 
+    fn partial(&mut self) -> &mut Arrangement {
+        &mut self.ir.design.arrangements[0]
+    }
+
+    /// The active configuration of `Sub`, which names `partial`.
+    fn configure(&mut self) -> &mut DesignConfiguration {
+        let id: ConfigurationId = mint("test:usd:configuration#active");
+        let definition = self.sub_definition.clone();
+        let scope = self.ir.scope_entry(&definition);
+        scope.active_configuration = Some(id.clone());
+        let mut active = DesignConfiguration::new(id, definition, Overrides::default());
+        active.active_arrangements.insert(partial());
+        let configurations = &mut self.ir.design.configurations;
+        configurations.push(active);
+        configurations.last_mut().expect("the configuration")
+    }
+
     fn bind(
         &mut self,
         target: InstanceTarget<AppearanceTarget>,
@@ -225,7 +277,7 @@ const GREEN: &str = "[(0, 1, 0)]";
 /// follows §4: first for an arrangement colour of precedence `Outer`, then
 /// for one of precedence `Nearest`.
 #[test]
-fn a_marked_arrangement_colours_a_mesh_in_the_order_of_precedence() {
+fn a_marked_record_colours_a_mesh_in_the_order_of_precedence() {
     let green = Color::new(0.0, 1.0, 0.0, 1.0).expect("a colour");
     let expected = [
         ("the mesh", [GREEN, RED]),
@@ -260,7 +312,7 @@ fn a_marked_arrangement_colours_a_mesh_in_the_order_of_precedence() {
 }
 
 #[test]
-fn a_marked_arrangement_that_states_no_colour_leaves_the_others() {
+fn a_marked_record_that_states_no_colour_leaves_the_others() {
     for (way, put_in_force) in WAYS {
         let mut placed = Placed::new(None);
         put_in_force(&mut placed);
@@ -276,15 +328,10 @@ fn a_marked_arrangement_that_states_no_colour_leaves_the_others() {
 }
 
 #[test]
-fn a_write_names_each_marked_arrangement() {
+fn a_write_names_each_marked_record() {
     for (way, put_in_force) in WAYS {
         let mut placed = Placed::new(None);
         put_in_force(&mut placed);
-        let (_, report) = encode(&placed.ir);
-        let named = charged(&report.losses, "export/value.unwritable")
-            .iter()
-            .filter(|message| message.contains(partial().as_str()))
-            .count();
-        assert_eq!(named, 1, "{way}: {:#?}", report.losses);
+        assert_marks_named(&placed.ir, |ir| encode(ir).1.losses, way);
     }
 }

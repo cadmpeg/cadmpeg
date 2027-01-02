@@ -109,9 +109,9 @@ fn the_text_and_the_table_name_an_occurrence_without_a_placement() {
     assert_eq!(text.matches(&note).count(), 2, "{text}");
 }
 
-/// The active configuration, which suppresses `tall-1`, is marked, so what it
-/// states of `tall-1` is not known (`cadir-v11.md` §5.11), nor whether a body
-/// is seen (`measurement.md`, Body visibility). Each row names the
+/// The active configuration, which suppresses `tall-1`, is marked, so what else
+/// it states of an instance is not known (`cadir-v11.md` §5.11), nor whether a
+/// body is seen (`measurement.md`, Body visibility). Each row names the
 /// configuration (`measurement.md`, Placement space).
 #[test]
 fn a_state_that_the_document_states_in_part_is_named_in_each_row_and_in_a_warning() {
@@ -125,10 +125,7 @@ fn a_state_that_the_document_states_in_part_is_named_in_each_row_and_in_a_warnin
     let path = dir.path().join("marked.cadir.json");
     std::fs::write(&path, stated.ir.to_canonical_json().expect("cadir")).expect("write");
     let (report, warnings) = measured(path.to_str().expect("a path"), &["--json"]);
-    let [(_, base)] = stated.named.as_slice() else {
-        panic!("the state without overrides")
-    };
-    let mut boxes = product_state::extents(base);
+    let mut boxes = product_state::extents(&stated.current);
     for extent in &mut boxes {
         extent.visible = false;
     }

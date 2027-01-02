@@ -346,7 +346,7 @@ impl CadIr {
 
     fn retarget_outgoing_model(&mut self, moves: &[StateMove]) -> Result<(), EditError> {
         let states = States::new(&self.design);
-        let reach = Reach::applying_marked(&states, self);
+        let reach = Reach::past_arrangements(&states, self);
         let reached = |path: Option<&OccurrencePath>| -> Vec<bool> {
             moves
                 .iter()
@@ -378,7 +378,7 @@ impl CadIr {
 
     fn retarget_incoming_model(&mut self, moves: &[StateMove]) {
         let states = States::new(&self.design);
-        let reach = Reach::applying_marked(&states, self);
+        let reach = Reach::past_arrangements(&states, self);
         let mut reached = Vec::new();
         each_target(&self.model, |_, path, state| {
             reached.push(state.as_ref().is_some_and(|state| {
