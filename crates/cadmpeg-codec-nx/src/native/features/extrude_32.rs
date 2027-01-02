@@ -419,7 +419,7 @@ mod tests {
     }
     #[test]
     fn branch_rejects_impossible_positions_and_lane_counts() {
-        let wire = r#"{"id":"b","operation_label":"o","body_object_index":0,"scalar":1.0,"raw_scalar":"2ff0000000000000","atoms_be":[1031798784],"atom_source_offsets":[113],"atom_indices":[0],"atom_data_blocks":[""],"first_indices":[0,4096],"raw_first_indices":["00","9000"],"first_index_source_offsets":[119,120],"first_data_blocks":[null,""],"second_indices":[0],"raw_second_indices":["8000"],"second_index_source_offsets":[124],"second_data_blocks":[null],"terminal_object_index":0,"raw_terminal_object_index":"900000","terminal_source_offset":128,"source_offset":100}"#;
+        let wire = r#"{"id":"b","operation_label":"o","body_object_index":0,"scalar":1.0,"raw_scalar":"2ff0000000000000","atom_indices":[0],"atoms_be":[1031798784],"atom_data_blocks":[""],"atom_source_offsets":[113],"first_indices":[0,4096],"raw_first_indices":["00","9000"],"first_data_blocks":[null,""],"first_index_source_offsets":[119,120],"second_indices":[0],"raw_second_indices":["8000"],"second_data_blocks":[null],"second_index_source_offsets":[124],"terminal_object_index":0,"raw_terminal_object_index":"900000","terminal_source_offset":128,"source_offset":100}"#;
         assert_canonical_wire::<FeatureExtrudePayload32Branch>(wire);
         for field in [
             "atom_source_offsets",

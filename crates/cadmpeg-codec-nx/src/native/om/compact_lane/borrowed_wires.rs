@@ -38,7 +38,7 @@ impl Serialize for DataBlockCountedIndexLane {
                 "member_indices",
                 "raw_member_indices",
                 Some("member_data_blocks"),
-                Some("member_source_offsets"),
+                None,
             ),
             self.frame.members().map(|index| {
                 (
@@ -51,6 +51,12 @@ impl Serialize for DataBlockCountedIndexLane {
         )?;
         wire.serialize_entry("source_offset", &self.frame.offset())?;
         wire.serialize_entry("anchor_source_offset", &anchor.offset)?;
+        crate::native::features::borrowed_wires::serialize_column(
+            &mut wire,
+            "member_source_offsets",
+            self.frame.members(),
+            |index| index.offset,
+        )?;
         wire.end()
     }
 }

@@ -223,7 +223,7 @@ impl PayloadScalarAtom {
     ) -> Result<Self, &'static str> {
         accept_scalar(
             Self::read(raw),
-            (raw.len(), encoding, value),
+            &(raw.len(), encoding, value),
             |atom| (atom.raw().len(), atom.encoding(), atom.value().get()),
             [
                 "raw_values must contain complete scalar atoms",
@@ -239,7 +239,7 @@ impl PayloadScalarAtom {
 /// and value. The errors are for an unread atom and for each of the three.
 pub(crate) fn accept_scalar<A, E: PartialEq>(
     atom: Option<A>,
-    stated: (usize, E, f64),
+    stated: &(usize, E, f64),
     found: impl FnOnce(&A) -> (usize, E, f64),
     [unread, width, encoding, value]: [&'static str; 4],
 ) -> Result<A, &'static str> {

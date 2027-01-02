@@ -66,7 +66,9 @@ impl DatumPairForm {
         }
     }
     pub(super) fn separator_width(self) -> usize {
-        1
+        match self {
+            Self::Initial | Self::Continuation => 1,
+        }
     }
 }
 

@@ -387,9 +387,9 @@ mod tests {
         for json in [
             r#"{"id":"header","operation_label":"operation","control":1,"declared_count":2,"branch_tag":255,"source_offset":10}"#,
             r#"{"id":"header","operation_label":"operation","control":1,"declared_count":2,"branch_tag":27,"source_offset":10}"#,
-            r#"{"id":"header","operation_label":"operation","control":1,"declared_count":2,"branch_tag":27,"descriptor_indices":[3],"raw_descriptor_indices":["03"],"object_indices":[4],"raw_object_indices":["f004"],"descriptor_data_blocks":["descriptor"],"object_data_blocks":["object"],"descriptor_source_offsets":[20],"object_source_offsets":[22],"source_offset":10}"#,
+            r#"{"id":"header","operation_label":"operation","control":1,"declared_count":2,"branch_tag":27,"descriptor_indices":[3],"raw_descriptor_indices":["03"],"descriptor_data_blocks":["descriptor"],"descriptor_source_offsets":[20],"object_indices":[4],"raw_object_indices":["f004"],"object_data_blocks":["object"],"object_source_offsets":[22],"source_offset":10}"#,
             r#"{"id":"header","operation_label":"operation","control":1,"declared_count":3,"branch_tag":41,"object_indices":[3,4],"raw_object_indices":["f003","f004"],"object_data_blocks":["first","second"],"object_source_offsets":[20,27],"source_offset":10}"#,
-            r#"{"id":"header","operation_label":"operation","control":1,"declared_count":3,"branch_tag":40,"descriptor_indices":[3],"raw_descriptor_indices":["03"],"object_indices":[4],"raw_object_indices":["f004"],"descriptor_source_offsets":[20],"object_source_offsets":[25],"source_offset":10}"#,
+            r#"{"id":"header","operation_label":"operation","control":1,"declared_count":3,"branch_tag":40,"descriptor_indices":[3],"raw_descriptor_indices":["03"],"descriptor_source_offsets":[20],"object_indices":[4],"raw_object_indices":["f004"],"object_source_offsets":[25],"source_offset":10}"#,
         ] {
             assert_canonical_wire::<FeatureDatumPlaneHeader>(json);
         }
@@ -397,7 +397,7 @@ mod tests {
 
     #[test]
     fn wire_requires_complete_branch_tokens_and_atomic_resolution() {
-        let json = r#"{"id":"header","operation_label":"operation","control":1,"declared_count":2,"branch_tag":27,"descriptor_indices":[3],"raw_descriptor_indices":["03"],"object_indices":[4],"raw_object_indices":["f004"],"descriptor_data_blocks":["descriptor"],"object_data_blocks":["object"],"descriptor_source_offsets":[20],"object_source_offsets":[22],"source_offset":10}"#;
+        let json = r#"{"id":"header","operation_label":"operation","control":1,"declared_count":2,"branch_tag":27,"descriptor_indices":[3],"raw_descriptor_indices":["03"],"descriptor_data_blocks":["descriptor"],"descriptor_source_offsets":[20],"object_indices":[4],"raw_object_indices":["f004"],"object_data_blocks":["object"],"object_source_offsets":[22],"source_offset":10}"#;
         for column in [
             "descriptor_indices",
             "raw_descriptor_indices",
@@ -427,7 +427,7 @@ mod tests {
     }
     #[test]
     fn branch_tokens_preserve_distinct_descriptor_and_object_grammars() {
-        let json = r#"{"id":"header","operation_label":"operation","control":1,"declared_count":2,"branch_tag":27,"descriptor_indices":[4096],"raw_descriptor_indices":["9000"],"object_indices":[256],"raw_object_indices":["f10100"],"descriptor_data_blocks":["descriptor"],"object_data_blocks":["object"],"descriptor_source_offsets":[20],"object_source_offsets":[23],"source_offset":10}"#;
+        let json = r#"{"id":"header","operation_label":"operation","control":1,"declared_count":2,"branch_tag":27,"descriptor_indices":[4096],"raw_descriptor_indices":["9000"],"descriptor_data_blocks":["descriptor"],"descriptor_source_offsets":[20],"object_indices":[256],"raw_object_indices":["f10100"],"object_data_blocks":["object"],"object_source_offsets":[23],"source_offset":10}"#;
         let header = assert_canonical_wire::<FeatureDatumPlaneHeader>(json);
         assert_eq!(
             header
@@ -469,7 +469,7 @@ mod tests {
     #[test]
     fn wire_derives_positions_and_rejects_independent_location_changes() {
         for json in [
-            r#"{"id":"header","operation_label":"operation","control":255,"declared_count":2,"branch_tag":35,"descriptor_indices":[0],"raw_descriptor_indices":["00"],"object_indices":[256],"raw_object_indices":["f10100"],"descriptor_data_blocks":[""],"object_data_blocks":["object"],"descriptor_source_offsets":[110],"object_source_offsets":[112],"source_offset":100}"#,
+            r#"{"id":"header","operation_label":"operation","control":255,"declared_count":2,"branch_tag":35,"descriptor_indices":[0],"raw_descriptor_indices":["00"],"descriptor_data_blocks":[""],"descriptor_source_offsets":[110],"object_indices":[256],"raw_object_indices":["f10100"],"object_data_blocks":["object"],"object_source_offsets":[112],"source_offset":100}"#,
             r#"{"id":"header","operation_label":"operation","control":255,"declared_count":2,"branch_tag":41,"object_indices":[0,256],"raw_object_indices":["f000","f10100"],"object_source_offsets":[110,123],"source_offset":100}"#,
         ] {
             assert_canonical_wire::<FeatureDatumPlaneHeader>(json);

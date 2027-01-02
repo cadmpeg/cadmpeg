@@ -470,7 +470,7 @@ impl PatternScalarWire {
     ) -> Result<PatternValue<A, u64>, String> {
         let scalar = crate::om::scalar::accept_scalar(
             A::read(&self.raw),
-            (self.raw.len(), self.encoding, self.value),
+            &(self.raw.len(), self.encoding, self.value),
             |scalar| (scalar.raw().len(), scalar.encoding(), scalar.value()),
             [read_err, mismatch_err, mismatch_err, mismatch_err],
         )?;
