@@ -70,9 +70,7 @@ pub(super) fn spline_body(bytes: &[u8]) -> Option<PcurveNurbs> {
             return None;
         }
         previous = Some(value);
-        for _ in 0..multiplicity {
-            knots.push(value);
-        }
+        knots.extend((0..multiplicity).map(|_| value));
     }
     if total_knots != max_knots {
         return None;
