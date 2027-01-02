@@ -16,9 +16,8 @@ use crate::history::brep_source::historical_brep_source;
 use crate::history::extrude_target::{share_plane, sole};
 use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
 use crate::history::face_recipe::own_name::{face_before_change, named_faces};
-use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
-use crate::history::recipe_index::RecipeTopologyCache;
-use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use crate::history::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistory};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -118,16 +117,17 @@ impl Inputs<'_> {
         members: &[&DesignFaceOperand],
         losses: &mut Vec<LossNote>,
     ) -> Result<Option<Vec<DesignExtrudeLimitFace>>, CodecError> {
-        let Some((brep_source, topology)) =
-            historical_brep_source(&history.id).zip(history.topology(state))
+        let Some((brep_source, shared_state)) =
+            historical_brep_source(&history.id).zip(self.state_indexes.get(history, state))
         else {
             return Ok(None);
         };
-        let Some(slots) = named_slots(members, &topology, losses)? else {
+        let topology = shared_state.topology();
+        let Some(slots) = named_slots(members, &shared_state, losses)? else {
             return Ok(None);
         };
         let tolerances = (self.linear_tolerance, self.angular_tolerance);
-        if !share_plane(&slots, &topology, tolerances) {
+        if !share_plane(&slots, topology, tolerances) {
             return Ok(None);
         }
         Ok(members
@@ -157,16 +157,17 @@ impl Inputs<'_> {
 /// give each member another one.
 fn named_slots(
     members: &[&DesignFaceOperand],
-    topology: &AsmHistoricalTopology,
+    state: &crate::history::state_index::StateIndex,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<Vec<i64>>, CodecError> {
-    let index = FaceRecipeIndex::new(topology);
-    let mut recipes = RecipeTopologyCache::default();
+    let topology = state.topology();
+    let index = state.face_recipes();
+    let recipe_topology = state.recipe_topology();
     let mut slots = Vec::new();
     for member in members {
         let mut operand = DesignFaceOperand::clone(member);
         for reference in &mut operand.recipe_references {
-            bind_historical_recipe_reference_candidates(reference, topology, &mut recipes)?;
+            bind_historical_recipe_reference_candidates(reference, recipe_topology)?;
         }
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
         let slot = sole(named_faces(&operand, topology).into_iter()).or_else(|| {

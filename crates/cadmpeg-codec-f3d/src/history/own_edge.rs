@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 pub(super) fn own_edge(
     operand: &DesignEdgeOperand,
     topology: &AsmHistoricalTopology,
-    edge_contexts: &EdgeContextIndex<'_>,
+    edge_contexts: &EdgeContextIndex,
 ) -> Option<i64> {
     let edges = own_edges(operand, topology, edge_contexts);
     match named_edge(
@@ -33,7 +33,7 @@ pub(super) fn own_edge(
 pub(super) fn own_edges(
     operand: &DesignEdgeOperand,
     topology: &AsmHistoricalTopology,
-    edge_contexts: &EdgeContextIndex<'_>,
+    edge_contexts: &EdgeContextIndex,
 ) -> BTreeSet<i64> {
     bounded_own_edges(operand, topology, edge_contexts).unwrap_or_default()
 }
@@ -41,7 +41,7 @@ pub(super) fn own_edges(
 fn bounded_own_edges(
     operand: &DesignEdgeOperand,
     topology: &AsmHistoricalTopology,
-    edge_contexts: &EdgeContextIndex<'_>,
+    edge_contexts: &EdgeContextIndex,
 ) -> Option<BTreeSet<i64>> {
     operand.recipe_structure.as_ref()?;
     let [own, _, count, faces @ ..] = operand.recipe_program.as_slice() else {

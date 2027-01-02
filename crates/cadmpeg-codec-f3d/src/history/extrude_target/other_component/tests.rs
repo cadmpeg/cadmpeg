@@ -286,6 +286,7 @@ fn run_travel(
         scope_histories: &scope_histories,
         linear_tolerance: 1.0e-8,
         angular_tolerance: 1.0e-9,
+        state_indexes: &crate::history::state_index::StateIndexStore::default(),
     };
     let places = confirm(extrusions, operands, &inputs, &mut Vec::new()).unwrap();
     let inputs = Inputs {
@@ -828,6 +829,7 @@ fn a_group_that_selects_in_another_occurrence_takes_no_target_of_the_own_one() {
                 scope_histories: &ScopeHistories::default(),
                 linear_tolerance: 1.0e-8,
                 angular_tolerance: 1.0e-9,
+                state_indexes: &crate::history::state_index::StateIndexStore::default(),
             },
         )
         .unwrap();

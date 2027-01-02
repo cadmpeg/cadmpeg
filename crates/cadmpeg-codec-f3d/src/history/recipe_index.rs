@@ -51,24 +51,45 @@ pub(super) fn reference_lane_faces_by(
     lane: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
     combine: NameReferences,
 ) -> ReferenceLaneFaces {
-    let mut references: std::collections::BTreeMap<_, Vec<_>> = std::collections::BTreeMap::new();
+    let mut references: FastMap<u64, Vec<&[cadmpeg_ir::ids::FaceId]>> = FastMap::default();
     for reference in lane {
         references
             .entry(reference.selector_offset)
             .or_default()
             .push(crate::design::face_resolve::effective_faces(reference));
     }
-    let mut names = references
-        .into_values()
+    let mut offsets: Vec<u64> = references.keys().copied().collect();
+    if offsets.len() > 1 {
+        offsets.sort_unstable();
+    }
+    let mut names = offsets
+        .into_iter()
+        .filter_map(|offset| references.remove(&offset))
         .map(|references| name_faces(&references, combine))
         .filter(|faces| !faces.is_empty());
     let mut faces = names.next().unwrap_or_default();
     let mut union = faces.clone();
+    let mut union_set: Option<FastSet<cadmpeg_ir::ids::FaceId>> = None;
     for name in names {
-        faces.retain(|face| name.contains(face));
-        for face in name {
-            if !union.contains(&face) {
-                union.push(face);
+        if name.len() > 8 && faces.len() > 4 {
+            let name_set: FastSet<&str> =
+                name.iter().map(cadmpeg_ir::ids::FaceId::as_str).collect();
+            faces.retain(|face| name_set.contains(face.as_str()));
+        } else {
+            faces.retain(|face| name.contains(face));
+        }
+        if union.len() > 8 || name.len() > 8 {
+            let seen = union_set.get_or_insert_with(|| union.iter().cloned().collect());
+            for face in name {
+                if seen.insert(face.clone()) {
+                    union.push(face);
+                }
+            }
+        } else {
+            for face in name {
+                if !union.contains(&face) {
+                    union.push(face);
+                }
             }
         }
     }
@@ -83,20 +104,42 @@ fn name_faces(
     references: &[&[cadmpeg_ir::ids::FaceId]],
     combine: NameReferences,
 ) -> Vec<cadmpeg_ir::ids::FaceId> {
+    let total: usize = references.iter().map(|group| group.len()).sum();
     let mut union: Vec<cadmpeg_ir::ids::FaceId> = Vec::new();
-    for face in references.iter().copied().flatten() {
-        if !union.contains(face) {
-            union.push(face.clone());
+    if total > 12 {
+        let mut seen = FastSet::default();
+        for face in references.iter().copied().flatten() {
+            if seen.insert(face.as_str()) {
+                union.push(face.clone());
+            }
+        }
+    } else {
+        for face in references.iter().copied().flatten() {
+            if !union.contains(face) {
+                union.push(face.clone());
+            }
         }
     }
-    if combine == NameReferences::Union {
+    if combine == NameReferences::Union || references.len() <= 1 {
         return union;
     }
-    let common: Vec<_> = union
-        .iter()
-        .filter(|face| references.iter().all(|faces| faces.contains(face)))
-        .cloned()
-        .collect();
+    let common: Vec<_> = if total > 12 {
+        let sets: Vec<FastSet<&str>> = references
+            .iter()
+            .map(|group| group.iter().map(cadmpeg_ir::ids::FaceId::as_str).collect())
+            .collect();
+        union
+            .iter()
+            .filter(|face| sets.iter().all(|faces| faces.contains(face.as_str())))
+            .cloned()
+            .collect()
+    } else {
+        union
+            .iter()
+            .filter(|face| references.iter().all(|faces| faces.contains(face)))
+            .cloned()
+            .collect()
+    };
     if common.is_empty() {
         union
     } else {
@@ -140,14 +183,16 @@ fn discriminated_groups(
     groups
 }
 
-pub(super) struct RecipeTopologyIndex<'a> {
-    pub(super) topology: &'a AsmHistoricalTopology,
+pub(crate) struct RecipeTopologyIndex {
+    tags: cadmpeg_f3d_native::history_records::SharedVec<
+        cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag,
+    >,
     by_reference: FastMap<i64, Vec<usize>>,
     discriminated: OnceLock<FastSet<usize>>,
 }
 
-impl<'a> RecipeTopologyIndex<'a> {
-    fn new(topology: &'a AsmHistoricalTopology) -> Self {
+impl RecipeTopologyIndex {
+    pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         let live_faces = FamilySlots::new(&topology.faces);
         let live_edges = FamilySlots::new(&topology.edges);
         let mut by_reference: FastMap<i64, Vec<usize>> = FastMap::default();
@@ -171,15 +216,23 @@ impl<'a> RecipeTopologyIndex<'a> {
             }
         }
         Self {
-            topology,
+            tags: topology.persistent_subentity_tags.clone(),
             by_reference,
             discriminated: OnceLock::new(),
         }
     }
 
+    pub(super) fn tags(
+        &self,
+    ) -> &cadmpeg_f3d_native::history_records::SharedVec<
+        cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag,
+    > {
+        &self.tags
+    }
+
     pub(super) fn is_discriminated(&self, tag_index: usize) -> bool {
         self.discriminated
-            .get_or_init(|| discriminated_groups(&self.topology.persistent_subentity_tags))
+            .get_or_init(|| discriminated_groups(&self.tags))
             .contains(&tag_index)
     }
 
@@ -189,7 +242,7 @@ impl<'a> RecipeTopologyIndex<'a> {
         words: NameWords,
         reference: i64,
     ) -> impl Iterator<Item = usize> + 'b {
-        let tags = &self.topology.persistent_subentity_tags;
+        let tags = &self.tags;
         self.by_reference
             .get(&reference)
             .into_iter()
@@ -235,7 +288,7 @@ impl<'a> RecipeTopologyIndex<'a> {
                 (reference.token_integer, reference.discriminator),
                 reference.design_reference,
             ) {
-                let tag = &self.topology.persistent_subentity_tags[tag_index];
+                let tag = &self.tags[tag_index];
                 if tag.entity_kind == AsmHistoricalEntityKind::Face
                     && tag.selector != reference.selector
                 {
@@ -250,7 +303,7 @@ impl<'a> RecipeTopologyIndex<'a> {
     }
 
     pub(super) fn face_tags(&self, reference: i64) -> impl Iterator<Item = usize> + '_ {
-        let tags = &self.topology.persistent_subentity_tags;
+        let tags = &self.tags;
         self.by_reference
             .get(&reference)
             .into_iter()
@@ -262,25 +315,9 @@ impl<'a> RecipeTopologyIndex<'a> {
     }
 }
 
-#[derive(Default)]
-pub(super) struct RecipeTopologyCache<'a> {
-    entries: FastMap<*const AsmHistoricalTopology, RecipeTopologyIndex<'a>>,
-}
-
-impl<'a> RecipeTopologyCache<'a> {
-    pub(super) fn get(
-        &mut self,
-        topology: &'a AsmHistoricalTopology,
-    ) -> &mut RecipeTopologyIndex<'a> {
-        self.entries
-            .entry(std::ptr::from_ref(topology))
-            .or_insert_with(|| RecipeTopologyIndex::new(topology))
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::history::recipe_index::RecipeTopologyCache;
+    use crate::history::recipe_index::RecipeTopologyIndex;
     use cadmpeg_f3d_native::history_records::{
         AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology,
     };
@@ -317,8 +354,7 @@ mod tests {
             .into(),
             ..Default::default()
         };
-        let mut cache = RecipeTopologyCache::default();
-        let index = cache.get(&base);
+        let index = RecipeTopologyIndex::new(&base);
         assert_eq!(
             index.unique_alternate_face(std::slice::from_ref(&reference), 300, &[face(10)], None),
             Some(10)
@@ -363,7 +399,7 @@ mod tests {
         let mut ambiguous = base.clone();
         ambiguous.persistent_subentity_tags.push(tag(20, 1, 0, 300));
         assert_eq!(
-            cache.get(&ambiguous).unique_alternate_face(
+            RecipeTopologyIndex::new(&ambiguous).unique_alternate_face(
                 std::slice::from_ref(&reference),
                 300,
                 &[face(10)],
@@ -374,9 +410,12 @@ mod tests {
         let mut absent = base.clone();
         absent.faces = vec![20].into();
         assert_eq!(
-            cache
-                .get(&absent)
-                .unique_alternate_face(&[reference], 300, &[face(10)], None),
+            RecipeTopologyIndex::new(&absent).unique_alternate_face(
+                &[reference],
+                300,
+                &[face(10)],
+                None
+            ),
             None
         );
     }
@@ -511,9 +550,9 @@ mod tests {
             .into(),
             ..Default::default()
         };
-        let mut cache = RecipeTopologyCache::default();
-        let mut slots = |join| {
-            historical_recipe_faces(309, &topology, &mut cache, join)
+        let index = RecipeTopologyIndex::new(&topology);
+        let slots = |join| {
+            historical_recipe_faces(309, &index, join)
                 .unwrap()
                 .iter()
                 .filter_map(|face| crate::history::body_closures::stable_ref(face.as_str()))
@@ -577,8 +616,7 @@ mod tests {
         unsorted.edges.reverse();
 
         for topo in [&mut topology, &mut unsorted] {
-            let mut cache = RecipeTopologyCache::default();
-            let index = cache.get(topo);
+            let index = RecipeTopologyIndex::new(topo);
             assert_eq!(
                 index.matching_tags("a", (1, 0), 500).collect::<Vec<_>>(),
                 vec![0, 2]

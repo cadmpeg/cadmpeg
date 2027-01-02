@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::face_operand_history::{
-    bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition,
+    bind_historical_face_operand_candidates, FaceOperandTransition,
 };
 use super::tool_faces;
 use crate::design::decode::dimension_frames::decode_recipe_references;
@@ -231,6 +231,7 @@ fn bound_faces(ordinal: u32, terminal: i32) -> (Vec<i64>, Vec<String>) {
     operand.recipe_program = vec![0, terminal];
     let recipe = operand.recipe_id.clone();
     let mut withdrawals = Withdrawals::default();
+    let state_index = crate::history::state_index::StateIndex::new(std::sync::Arc::new(previous));
     bind_historical_face_operand_candidates(
         &mut operand,
         &FaceOperandTransition {
@@ -238,12 +239,13 @@ fn bound_faces(ordinal: u32, terminal: i32) -> (Vec<i64>, Vec<String>) {
             history,
             state: &history.states()[0],
             previous: &history.states()[1],
-            topology: &previous,
+            topology: state_index.topology(),
             held: &HeldTopologies::new(&histories),
         },
         &[],
         &std::iter::once((recipe.as_str(), ITEM_REFERENCE)).collect(),
-        &mut FaceOperandCaches::default(),
+        &state_index,
+        &mut crate::history::topology_cache::TopologyQueryCache::default(),
         &mut withdrawals,
     )
     .unwrap();

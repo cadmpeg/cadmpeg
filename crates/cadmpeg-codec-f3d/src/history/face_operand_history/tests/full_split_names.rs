@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The faces that a simple recipe names as the tool of a `Split`.
 
-use super::super::{
-    bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition,
-};
+use super::super::{bind_historical_face_operand_candidates, FaceOperandTransition};
 use crate::history::fallback_face::Withdrawals;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::{
@@ -45,6 +43,7 @@ fn tool_faces(named: Named<'_>) -> (Vec<i64>, Vec<String>) {
         DesignParameterScope::try_empty("f3d:test:scope#10", DesignFeatureKind::Split, 10).unwrap();
     let histories = Vec::new();
     let mut withdrawals = Withdrawals::default();
+    let state_index = crate::history::state_index::StateIndex::new(std::sync::Arc::new(previous));
     bind_historical_face_operand_candidates(
         &mut operand,
         &FaceOperandTransition {
@@ -52,12 +51,13 @@ fn tool_faces(named: Named<'_>) -> (Vec<i64>, Vec<String>) {
             history: &history,
             state: &history.states()[0],
             previous: &history.states()[1],
-            topology: &previous,
+            topology: state_index.topology(),
             held: &HeldTopologies::new(&histories),
         },
         &[],
         &std::iter::once((recipe.as_str(), OWN)).collect(),
-        &mut FaceOperandCaches::default(),
+        &state_index,
+        &mut crate::history::topology_cache::TopologyQueryCache::default(),
         &mut withdrawals,
     )
     .unwrap();

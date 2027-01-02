@@ -429,18 +429,15 @@ fn tag_named_faces(topology: &mut AsmHistoricalTopology, operand: &DesignFaceOpe
 
 #[test]
 fn a_sketch_source_that_every_name_selects_is_marked() {
-    use crate::history::sketch_derivations::{resolve_face_source, SketchDerivationCaches};
+    use crate::history::sketch_derivations::{resolve_face_source, DerivationScratch};
+    use crate::history::state_index::StateIndex;
     let source = |operand: &mut DesignFaceOperand| {
         let mut topology = twin_tetrahedra();
         tag_named_faces(&mut topology, operand);
-        resolve_face_source(
-            operand,
-            1,
-            &topology,
-            &mut SketchDerivationCaches::default(),
-        )
-        .unwrap()
-        .map(|face| (face.slot, face.every_name))
+        let state = StateIndex::new(std::sync::Arc::new(topology));
+        resolve_face_source(operand, 1, &state, &mut DerivationScratch::default())
+            .unwrap()
+            .map(|face| (face.slot, face.every_name))
     };
     let mut twins = four_face_bounded_operand();
     name_twins(&mut twins, |ordinal| vec![100 + ordinal]);

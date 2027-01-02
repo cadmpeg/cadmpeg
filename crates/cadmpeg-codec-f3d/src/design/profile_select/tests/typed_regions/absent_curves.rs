@@ -504,6 +504,7 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
                     ctx,
                 },
             },
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
         )
     })
     .unwrap();

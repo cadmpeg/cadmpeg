@@ -373,7 +373,12 @@ fn with_pick<T>(
 
 fn bound(regions: &[&[&[Member]]]) -> (ProfileRef, bool, Vec<LossNote>) {
     with_extrude(regions, |extrusion, inputs| {
-        bind_extrude_profile_selections(std::slice::from_mut(extrusion), inputs).unwrap()
+        bind_extrude_profile_selections(
+            std::slice::from_mut(extrusion),
+            inputs,
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
+        )
+        .unwrap()
     })
 }
 
@@ -471,7 +476,12 @@ fn lifted(height: impl Fn(u32) -> f64) -> Vec<(u32, SketchCurveGeometry)> {
 fn curves_in_a_plane_along_the_sketch_plane_bound_the_regions_there() {
     let bound_over = |curves: &[(u32, SketchCurveGeometry)]| {
         with_extrude_of(curves, &[&[&LEFT_CELL]], |extrusion, inputs| {
-            bind_extrude_profile_selections(std::slice::from_mut(extrusion), inputs).unwrap()
+            bind_extrude_profile_selections(
+                std::slice::from_mut(extrusion),
+                inputs,
+                &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
+            )
+            .unwrap()
         })
     };
     let (flat, _, _) = bound(&[&[&LEFT_CELL]]);
@@ -553,7 +563,12 @@ fn a_curve_that_the_sketch_lost_lies_on_no_other_plane() {
 fn a_profile_group_states_pieces_of_in_plane_curves() {
     let (profile, inferred, losses) =
         with_group(&curves(), &[&[&LEFT_CELL]], |extrusion, inputs| {
-            bind_extrude_profile_selections(std::slice::from_mut(extrusion), inputs).unwrap()
+            bind_extrude_profile_selections(
+                std::slice::from_mut(extrusion),
+                inputs,
+                &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
+            )
+            .unwrap()
         });
     assert_pieces(
         &profile,
@@ -577,7 +592,12 @@ fn a_profile_group_states_the_hole_of_its_region() {
     let outer = [BOTTOM, RIGHT, TOP, LEFT].map(|curve| (curve, false, [1, 1]));
     let disc = [(DISC, true, [1, 1])];
     let (profile, ..) = with_group(&undivided, &[&[&outer, &disc]], |extrusion, inputs| {
-        bind_extrude_profile_selections(std::slice::from_mut(extrusion), inputs).unwrap()
+        bind_extrude_profile_selections(
+            std::slice::from_mut(extrusion),
+            inputs,
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
+        )
+        .unwrap()
     });
     assert_pieces(
         &profile,
@@ -590,7 +610,12 @@ fn a_profile_group_with_a_curve_off_the_plane_stays_native() {
     let mut ring = LEFT_CELL;
     ring[1] = (RAISED, false, [1, 1]);
     let (profile, inferred, losses) = with_group(&curves(), &[&[&ring]], |extrusion, inputs| {
-        bind_extrude_profile_selections(std::slice::from_mut(extrusion), inputs).unwrap()
+        bind_extrude_profile_selections(
+            std::slice::from_mut(extrusion),
+            inputs,
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
+        )
+        .unwrap()
     });
     assert!(matches!(
         profile,

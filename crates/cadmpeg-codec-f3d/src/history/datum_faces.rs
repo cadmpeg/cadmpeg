@@ -14,7 +14,7 @@ use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, historical_recipe_faces,
 };
 use super::feature_states::{last_states, FeatureStates};
-use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
+use super::recipe_index::ReferenceJoin;
 use crate::design::decode::own_reference::precedes_closing_table;
 use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_core::CodecError;
@@ -48,10 +48,9 @@ pub(crate) fn bind_datum_face_history(
     operands: &mut [DesignFaceOperand],
     scopes: &[DesignParameterScope],
     order_records: OrderRecords<'_>,
-    recipes: &[ConstructionRecipe],
-    histories: &[AsmHistory],
-    scope_histories: &HistoryDraft,
+    (recipes, histories, scope_histories): (&[ConstructionRecipe], &[AsmHistory], &HistoryDraft),
     named_blobs: bool,
+    state_indexes: &super::state_index::StateIndexStore,
 ) -> Result<(), CodecError> {
     let kinds = [DesignFeatureKind::WorkPlane, DesignFeatureKind::WorkAxis];
     let order = crate::design::features::ordinals(scopes, order_records);
@@ -117,11 +116,17 @@ pub(crate) fn bind_datum_face_history(
         true,
         |histories,
          history,
-         _s,
-         topology,
+         state_index,
+         _topology,
          group,
          out: &mut Vec<(usize, Result<RecipeCandidates, CodecError>)>| {
-            let mut recipe_topologies = RecipeTopologyCache::default();
+            let Some(shared_state) = histories
+                .get(history)
+                .and_then(|h| state_indexes.get_by_index(h, state_index))
+            else {
+                return;
+            };
+            let recipe_topology = shared_state.recipe_topology();
             let source = histories
                 .get(history)
                 .filter(|_| named_blobs)
@@ -139,16 +144,11 @@ pub(crate) fn bind_datum_face_history(
                 let candidates = (|| -> Result<RecipeCandidates, CodecError> {
                     let mut references = shared[position].recipe_references.clone();
                     for reference in &mut references {
-                        bind_historical_recipe_reference_candidates(
-                            reference,
-                            topology,
-                            &mut recipe_topologies,
-                        )?;
+                        bind_historical_recipe_reference_candidates(reference, recipe_topology)?;
                     }
                     let faces = historical_recipe_faces(
                         record_index,
-                        topology,
-                        &mut recipe_topologies,
+                        recipe_topology,
                         ReferenceJoin::Named(&references),
                     )?;
                     let referenced = references

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::super::{
-    bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition, OwnNameFace,
-};
+use super::super::{bind_historical_face_operand_candidates, FaceOperandTransition, OwnNameFace};
 use crate::history::fallback_face::Withdrawals;
 use crate::history::full_round_center::bind_full_round_center;
 use crate::loss::F3dLossCode;
@@ -128,6 +126,7 @@ pub(super) fn scope_transition(
     let histories = Vec::new();
     let held = cadmpeg_f3d_native::history_records::HeldTopologies::new(&histories);
     let mut withdrawals = Withdrawals::default();
+    let state_index = crate::history::state_index::StateIndex::new(std::sync::Arc::new(previous));
     let transition = FaceOperandTransition {
         scope,
         history: &history,
@@ -137,7 +136,7 @@ pub(super) fn scope_transition(
             &unlinked
         },
         previous: &history.states()[1],
-        topology: &previous,
+        topology: state_index.topology(),
         held: &held,
     };
     bind_historical_face_operand_candidates(
@@ -145,7 +144,8 @@ pub(super) fn scope_transition(
         &transition,
         std::slice::from_ref(group),
         &cadmpeg_f3d_native::history_records::fast_map::FastMap::default(),
-        &mut FaceOperandCaches::default(),
+        &state_index,
+        &mut crate::history::topology_cache::TopologyQueryCache::default(),
         &mut withdrawals,
     )
     .unwrap();

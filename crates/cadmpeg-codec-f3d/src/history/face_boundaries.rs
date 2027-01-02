@@ -90,34 +90,31 @@ pub(super) fn face_changes_across_state_chain(
     )
 }
 
-pub(super) fn leaves_face_unchanged<'a>(
+pub(super) fn leaves_face_unchanged(
     (history, state, previous_state_id): (&AsmHistory, &AsmDeltaState, i64),
-    topology: &'a AsmHistoricalTopology,
-    topology_queries: &mut TopologyQueryCache<'a>,
+    preceding_state: &super::state_index::StateIndex,
     face: i64,
 ) -> bool {
     let changed = face_changes_across_state_chain(history, state, previous_state_id);
     if changed.is_none_or(|changed| changed.is_empty() || changed.contains(&face)) {
         return false;
     }
-    let surfaces = topology
-        .face_surfaces
-        .iter()
-        .filter(|binding| binding.entity == face)
+    let rows = preceding_state
+        .rows()
+        .expect("state rows released before face-change check");
+    let surfaces = rows
+        .face_surfaces()
+        .each(face)
         .map(|binding| binding.carrier)
         .collect::<FastSet<_>>();
     let mut edges = FastSet::default();
-    let complete = topology_queries
-        .boundaries
-        .get(
-            topology,
-            cadmpeg_f3d_native::history_records::face_points::FaceBoundaries::new,
-        )
+    if rows
         .visit_complete_edges(face, |edge| {
             edges.insert(edge);
             Some(())
-        });
-    if complete.is_none() {
+        })
+        .is_none()
+    {
         return false;
     }
     history
@@ -424,12 +421,9 @@ pub(super) fn historical_loop_boundary(
 pub(super) fn preceding_support_face_slots(
     result_faces: &[cadmpeg_ir::ids::FaceId],
     result_topology: &AsmHistoricalTopology,
-    preceding_topology: &AsmHistoricalTopology,
+    preceding_state: &super::state_index::StateIndex,
 ) -> Vec<i64> {
-    let mut preceding_faces = FastSet::default();
-    for face in &preceding_topology.faces {
-        preceding_faces.insert(*face);
-    }
+    let surface_faces = preceding_state.surface_faces();
     let mut support_faces = Vec::new();
     for result_face in result_faces {
         let Some(result_face) = stable_ref(result_face.as_str()) else {
@@ -438,14 +432,10 @@ pub(super) fn preceding_support_face_slots(
         let Some(carrier) = surface_of_face(result_topology, result_face) else {
             continue;
         };
-        let mut preceding_bindings = preceding_topology.face_surfaces.iter().filter(|binding| {
-            binding.carrier == carrier && preceding_faces.contains(&binding.entity)
-        });
-        let Some(preceding_face) = preceding_bindings.next().map(|binding| binding.entity) else {
-            continue;
-        };
-        if preceding_bindings.next().is_none() && !support_faces.contains(&preceding_face) {
-            support_faces.push(preceding_face);
+        if let [preceding_face] = surface_faces.faces_on(carrier) {
+            if !support_faces.contains(preceding_face) {
+                support_faces.push(*preceding_face);
+            }
         }
     }
     support_faces
@@ -543,6 +533,7 @@ pub(super) fn edge_recipe_reference_context<'a>(
     lane: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
     result: EdgeBoundaryContext<'a, '_>,
     preceding: EdgeBoundaryContext<'a, '_>,
+    preceding_state: &super::state_index::StateIndex,
     changed_edges: &HashSet<i64>,
     topology_queries: &mut TopologyQueryCache<'a>,
     face_boundaries: &mut FaceBoundaryArena,
@@ -552,6 +543,7 @@ pub(super) fn edge_recipe_reference_context<'a>(
         (lane, super::recipe_index::NameReferences::Union),
         result,
         preceding,
+        preceding_state,
         changed_edges,
         topology_queries,
         face_boundaries,
@@ -566,6 +558,7 @@ pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
     ),
     result: EdgeBoundaryContext<'a, '_>,
     preceding: EdgeBoundaryContext<'a, '_>,
+    preceding_state: &super::state_index::StateIndex,
     changed_edges: &HashSet<i64, S>,
     topology_queries: &mut TopologyQueryCache<'a>,
     face_boundaries: &mut FaceBoundaryArena,
@@ -600,7 +593,7 @@ pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
         topology_queries,
     );
     let preceding_support_face_slots =
-        preceding_support_face_slots(&result_faces, result.topology, preceding.topology);
+        preceding_support_face_slots(&result_faces, result.topology, preceding_state);
     let preceding_support_face_boundary_ids = face_boundaries.intern(
         preceding.state,
         preceding.topology,
@@ -655,7 +648,6 @@ pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
 #[cfg(test)]
 mod tests {
     use super::leaves_face_unchanged;
-    use crate::history::topology_cache::TopologyQueryCache;
     use crate::test_support::history::{delta_state, history};
     use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
@@ -712,12 +704,7 @@ mod tests {
                 (previous, Some(topology.clone()), Vec::new()),
             ],
         );
-        let mut cache = TopologyQueryCache::default();
-        assert!(!leaves_face_unchanged(
-            (&asm, &current, 1),
-            &topology,
-            &mut cache,
-            1
-        ));
+        let state = crate::history::state_index::StateIndex::new(std::sync::Arc::new(topology));
+        assert!(!leaves_face_unchanged((&asm, &current, 1), &state, 1));
     }
 }

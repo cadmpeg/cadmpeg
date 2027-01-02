@@ -5,7 +5,7 @@ use super::binding_histories::history_state_indexes;
 use super::body_closures::stable_ref;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
 use super::feature_states::{last_states, FeatureStates, StateIndex};
-use super::recipe_index::RecipeTopologyCache;
+use super::recipe_index::RecipeTopologyIndex;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::WORK_POINT_POSITION_TOLERANCE;
 use crate::design::scope_histories::HistoryDraft;
@@ -195,7 +195,7 @@ pub(super) fn prepare_vertex_recipe_history(
 pub(super) fn visit_vertex_recipe_refs<'a>(
     topology: &'a AsmHistoricalTopology,
     jobs: &[&VertexRecipeJob],
-    recipe_topologies: &mut RecipeTopologyCache<'a>,
+    recipe_topology: &RecipeTopologyIndex,
     out: &mut Vec<Result<VertexRecipeOutcome, CodecError>>,
 ) {
     let mut topology_queries = TopologyQueryCache::default();
@@ -205,7 +205,7 @@ pub(super) fn visit_vertex_recipe_refs<'a>(
                 names,
                 job.state_id,
                 topology,
-                recipe_topologies,
+                recipe_topology,
                 &mut topology_queries,
             )
         };
@@ -356,7 +356,7 @@ pub(crate) fn bind_vertex_recipe_history(
         true,
         |_histories, _h, _s, topology, group, out: &mut Vec<Result<VertexRecipeOutcome, _>>| {
             let refs: Vec<&VertexRecipeJob> = group.iter().collect();
-            visit_vertex_recipe_refs(topology, &refs, &mut RecipeTopologyCache::default(), out);
+            visit_vertex_recipe_refs(topology, &refs, &RecipeTopologyIndex::new(topology), out);
         },
     );
     finish_vertex_recipe_history(plan, batches.into_iter().flatten(), scopes)
@@ -424,7 +424,7 @@ pub(super) fn visit_edge_treatment_vertex_group(
     group: Vec<VertexHistoryJob<'_>>,
     first_error: &mut Option<(usize, cadmpeg_core::CodecError)>,
 ) {
-    let mut recipe_topologies = RecipeTopologyCache::default();
+    let recipe_topology = RecipeTopologyIndex::new(topology);
     let mut topology_queries = TopologyQueryCache::default();
     for VertexHistoryJob {
         position,
@@ -435,7 +435,7 @@ pub(super) fn visit_edge_treatment_vertex_group(
         let vertex = common_recipe_vertex(
             &mut operand.recipe.recipe_references,
             topology,
-            &mut recipe_topologies,
+            &recipe_topology,
             &mut topology_queries,
         );
         match vertex {
@@ -478,11 +478,11 @@ pub(crate) fn bind_edge_treatment_vertex_history(
 pub(super) fn common_recipe_vertex<'a>(
     names: &mut [DesignRecipeReference],
     topology: &'a AsmHistoricalTopology,
-    recipe_topologies: &mut RecipeTopologyCache<'a>,
+    recipe_topology: &RecipeTopologyIndex,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Result<Option<i64>, CodecError> {
     for reference in &mut *names {
-        bind_historical_recipe_reference_candidates(reference, topology, recipe_topologies)?;
+        bind_historical_recipe_reference_candidates(reference, recipe_topology)?;
     }
     if names.iter().any(|name| name.candidate_faces.is_empty()) {
         return Ok(None);
@@ -498,13 +498,13 @@ fn resolve_vertex<'a>(
     names: &[DesignRecipeReference],
     state_id: i64,
     topology: &'a AsmHistoricalTopology,
-    recipe_topologies: &mut RecipeTopologyCache<'a>,
+    recipe_topology: &RecipeTopologyIndex,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Result<Option<(DesignVertexResolution, Point3)>, CodecError> {
     let vertex = common_recipe_vertex(
         &mut names.to_vec(),
         topology,
-        recipe_topologies,
+        recipe_topology,
         topology_queries,
     )?;
     Ok(vertex.and_then(|vertex| {

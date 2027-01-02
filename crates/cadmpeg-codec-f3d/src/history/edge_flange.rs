@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::added_cylinders::{coaxial_radii, parallel_directions, AddedCylinders};
-use super::cache::SnapshotCache;
 use super::edge_operand_history::historical_edge_axis;
+use super::selection::EdgeContextIndex;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalCylinder, AsmHistory};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::{math::Vector3, scalar::PositiveLength};
@@ -17,10 +17,10 @@ pub(super) fn inside_radius_for_scope(
     histories: &[AsmHistory],
 ) -> Option<PositiveLength> {
     let added = AddedCylinders::of_scope(scope, histories)?;
-    let mut contexts = SnapshotCache::default();
+    let contexts = EdgeContextIndex::new(&added.before);
     let axes = [
-        historical_edge_axis(edge_slots[0], &added.before, &mut contexts)?.1,
-        historical_edge_axis(edge_slots[1], &added.before, &mut contexts)?.1,
+        historical_edge_axis(edge_slots[0], &added.before, &contexts)?.1,
+        historical_edge_axis(edge_slots[1], &added.before, &contexts)?.1,
     ];
     common_inside_radius(added.iter(), axes, thickness)
 }

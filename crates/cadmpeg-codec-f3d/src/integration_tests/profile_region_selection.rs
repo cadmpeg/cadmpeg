@@ -192,6 +192,7 @@ fn bound_scopes(
                     ctx,
                 },
             },
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
         )
     })
     .unwrap();
@@ -635,6 +636,7 @@ fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
                     ctx,
                 },
             },
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
         )
     })
     .unwrap();

@@ -136,6 +136,7 @@ fn compact_exteriors_bind_for_a_join_from_a_face_without_cap_assumptions() {
                     ctx,
                 },
             },
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
         )
         .unwrap();
         assert!(losses.is_empty());

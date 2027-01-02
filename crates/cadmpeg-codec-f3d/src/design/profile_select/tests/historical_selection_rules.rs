@@ -65,6 +65,7 @@ fn sole_loop_with_non_construction_text_does_not_bind_loop_zero() {
                 cut: false,
                 reach: None,
             },
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
         )
         .unwrap();
         assert_ne!(
@@ -238,7 +239,14 @@ fn transition_profile_selection_follows_more_than_eight_empty_steps() {
             ctx,
         }
         .scoped(std::slice::from_ref(&history));
-        transition_profile_selection(&sketch, scoped, 10, 0).unwrap()
+        transition_profile_selection(
+            &sketch,
+            scoped,
+            10,
+            0,
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
+        )
+        .unwrap()
     });
     assert!(
         got.is_some(),

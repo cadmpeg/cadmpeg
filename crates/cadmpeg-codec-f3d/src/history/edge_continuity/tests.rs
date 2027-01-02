@@ -142,7 +142,7 @@ fn support_boundary_edges_split_into_tangent_and_undetermined_slots() {
         support_boundary_edge_continuities(
             [&context],
             &topology,
-            &mut crate::history::topology_cache::TopologyQueryCache::default(),
+            &crate::history::selection::EdgeContextIndex::new(&topology),
         )
         .unwrap(),
         BoundaryEdgeContinuities {

@@ -9,7 +9,7 @@ use super::extrude_target::{
 };
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::{FaceNames, OwnNameFace};
-use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
+use super::face_recipe::{own_name::named_faces, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::scope_members::OperandPlaces;
@@ -221,11 +221,15 @@ pub(crate) fn bind(
                     .filter(|_| !start && is_sole),
                 start,
             };
+            let Some(shared_state) = input.state_indexes.get(history, previous) else {
+                continue;
+            };
             bind_limit(
                 group,
                 &limit,
                 &before,
                 states.as_ref(),
+                &shared_state,
                 input.operands,
                 (input.own_names, &mut kept, losses),
             );
@@ -246,6 +250,7 @@ fn bind_limit(
     limit: &Limit,
     before: &AsmHistoricalTopology,
     states: Option<&StateChange<'_>>,
+    state: &super::state_index::StateIndex,
     operands: &mut [DesignFaceOperand],
     (own_names, kept, losses): (
         &mut Vec<OwnNameFace>,
@@ -253,7 +258,6 @@ fn bind_limit(
         &mut Vec<LossNote>,
     ),
 ) {
-    let mut recipes = None;
     for operand in operands
         .iter_mut()
         .filter(|operand| is_member(operand, group))
@@ -264,7 +268,7 @@ fn bind_limit(
         if named_faces(operand, before).len() < 2 {
             continue;
         }
-        let recipes = recipes.get_or_insert_with(|| FaceRecipeIndex::new(before));
+        let recipes = state.face_recipes();
         let binds = if recipes.resolve(operand) == Some(bound) {
             true
         } else {

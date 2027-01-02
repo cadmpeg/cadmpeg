@@ -445,6 +445,7 @@ fn an_edge_in_each_of_two_terminal_states_binds_nothing() {
                 &records.scope,
                 states,
                 &mut crate::history::topology_cache::TopologyQueryCache::default(),
+                &mut cadmpeg_f3d_native::history_records::fast_map::FastMap::default(),
             )
             .unwrap();
             (
@@ -476,6 +477,7 @@ fn the_terminal_fields_of_an_extension_and_its_edge_describe_one_state() {
             &records.scope,
             states,
             &mut crate::history::topology_cache::TopologyQueryCache::default(),
+            &mut cadmpeg_f3d_native::history_records::fast_map::FastMap::default(),
         )
         .unwrap();
         (records.operand, reading)

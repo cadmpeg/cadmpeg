@@ -15,7 +15,6 @@ use crate::design::extrusions::Extrusion;
 use crate::design::feature_project::scope_order::ScopeOrder;
 use crate::history::brep_source::historical_brep_source;
 use crate::history::face_selections::extrude_selection_state;
-use crate::history::recipe_index::RecipeTopologyCache;
 use crate::history::topology_cache::TopologyQueryCache;
 use crate::history::vertex_recipes::common_recipe_vertex;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
@@ -114,18 +113,23 @@ impl Inputs<'_> {
         let Some((history, state)) = entered else {
             return Ok(None);
         };
-        let Some((brep_source, topology)) =
-            historical_brep_source(&history.id).zip(history.topology(state))
+        let Some((brep_source, shared_state)) =
+            historical_brep_source(&history.id).zip(self.state_indexes.get(history, state))
         else {
             return Ok(None);
         };
+        let topology = shared_state.topology();
         let mut names = names.to_vec();
-        let mut recipes = RecipeTopologyCache::default();
         let mut queries = TopologyQueryCache::default();
-        let slot = common_recipe_vertex(&mut names, &topology, &mut recipes, &mut queries)?;
+        let slot = common_recipe_vertex(
+            &mut names,
+            topology,
+            shared_state.recipe_topology(),
+            &mut queries,
+        )?;
         let read = || {
             let slot = slot?;
-            let position = VertexPositions::new(&topology).position(slot)?;
+            let position = VertexPositions::new(topology).position(slot)?;
             Some(DesignExtrudeLimitVertex {
                 group_record_index: group.record_index,
                 record_index: member.value,

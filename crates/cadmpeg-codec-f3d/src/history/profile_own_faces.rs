@@ -41,6 +41,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) contradicted: &'a HashSet<String>,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
+    pub(crate) state_indexes: &'a super::state_index::StateIndexStore,
 }
 
 pub(crate) fn bind(
@@ -86,9 +87,10 @@ pub(crate) fn bind(
         else {
             continue;
         };
-        let Some(topology) = history.topology(previous) else {
+        let Some(shared_state) = input.state_indexes.get(history, previous) else {
             continue;
         };
+        let topology = shared_state.topology();
         let replaces_profile = matches!(
             extrusion.travel.operation,
             DesignExtrudeOperation::Join | DesignExtrudeOperation::Cut
@@ -100,8 +102,8 @@ pub(crate) fn bind(
             .flat_map(StateInterval::transitions)
             .flat_map(|transition| transition.topology.faces.deleted.iter().copied())
             .collect();
-        let named = name_faces(&members, input, &topology, &deleted, losses);
-        let shared = take_shared_faces(&members, input, &topology, losses);
+        let named = name_faces(&members, input, topology, &deleted, &shared_state, losses);
+        let shared = take_shared_faces(&members, input, topology, losses);
         if !named && shared.is_none() {
             continue;
         }
@@ -152,12 +154,12 @@ fn name_faces(
     input: &mut Inputs<'_>,
     topology: &AsmHistoricalTopology,
     deleted: &FastSet<i64>,
+    state: &super::state_index::StateIndex,
     losses: &mut Vec<LossNote>,
 ) -> bool {
     let mut faces = Vec::<i64>::new();
     let mut named = Vec::new();
     let mut held = FastMap::<i64, Option<()>>::default();
-    let mut recipes = None;
     let mut queries = TopologyQueryCache::default();
     for member in members {
         let Some(operand) = input.operands.get(*member) else {
@@ -187,7 +189,7 @@ fn name_faces(
             }
             continue;
         }
-        let index = recipes.get_or_insert_with(|| FaceRecipeIndex::new(topology));
+        let index = state.face_recipes();
         let own = index.resolve_deleted_own_name(operand, topology, deleted, &work);
         let (face, sole, names) = match own {
             Ok(Some((face, sole))) => (face, sole, FaceNames::FirstOperand),

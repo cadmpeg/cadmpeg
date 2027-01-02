@@ -199,6 +199,7 @@ fn multiloop_fallback_selects_smallest_profile() {
                 cut: false,
                 reach: None,
             },
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
         )
         .unwrap();
 
@@ -430,7 +431,14 @@ pub(super) fn walk_selection_with_losses(
         }
         .scoped(std::slice::from_ref(history));
 
-        let selection = transition_profile_selection(sketch, scoped_resolution, from, to).unwrap();
+        let selection = transition_profile_selection(
+            sketch,
+            scoped_resolution,
+            from,
+            to,
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
+        )
+        .unwrap();
         profile_work.finish_selection();
         (selection, profile_work.losses())
     })
@@ -793,6 +801,7 @@ fn a_ring_that_is_one_loop_outranks_the_selection_group() {
                         ctx,
                     },
                 },
+                &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
             )
             .unwrap();
             extrusion.profile
@@ -913,6 +922,7 @@ fn explicit_region_with_extended_incidence_refuses_fallback_for_trimmed_curve_po
                         ctx,
                     },
                 },
+                &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
             )
             .unwrap();
             extrusion.profile
@@ -1165,6 +1175,7 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
                     ctx,
                 },
             },
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
         )
         .unwrap();
         assert_eq!(
@@ -1369,6 +1380,7 @@ fn a_profile_of_sketch_curves_is_no_face_of_the_state_before() {
                     ctx,
                 },
             },
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
         )
     })
     .unwrap();
@@ -1970,6 +1982,7 @@ fn cap_replacement_clears_transition_assumptions_and_keeps_prior_flags() {
                 cut: false,
                 reach: Some(5.0),
             },
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
         )
         .unwrap();
         let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = resolved else {

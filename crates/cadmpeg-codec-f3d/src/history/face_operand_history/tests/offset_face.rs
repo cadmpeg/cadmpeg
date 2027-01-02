@@ -2,9 +2,7 @@
 //! The faces that a counted recipe names for an operation that keeps them,
 //! where a node of the recipe has no read structure.
 
-use super::super::{
-    bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition, OwnNameFace,
-};
+use super::super::{bind_historical_face_operand_candidates, FaceOperandTransition, OwnNameFace};
 use crate::history::fallback_face::Withdrawals;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::{
@@ -41,6 +39,7 @@ fn faces(
         .to_vec();
     let scope = DesignParameterScope::try_empty("f3d:test:scope#10", kind, 10).unwrap();
     let mut withdrawals = Withdrawals::default();
+    let state_index = crate::history::state_index::StateIndex::new(std::sync::Arc::new(previous));
     bind_historical_face_operand_candidates(
         &mut operand,
         &FaceOperandTransition {
@@ -48,12 +47,13 @@ fn faces(
             history,
             state: &history.states()[0],
             previous: &history.states()[1],
-            topology: &previous,
+            topology: state_index.topology(),
             held: &HeldTopologies::new(&histories),
         },
         &[],
         &FastMap::default(),
-        &mut FaceOperandCaches::default(),
+        &state_index,
+        &mut crate::history::topology_cache::TopologyQueryCache::default(),
         &mut withdrawals,
     )
     .unwrap();

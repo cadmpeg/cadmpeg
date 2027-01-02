@@ -2,8 +2,7 @@
 //! Simple face recipes of features whose transition shows the selected face.
 
 use super::super::{
-    bind_historical_face_operand_candidates, keep_changed_candidates, FaceOperandCaches,
-    FaceOperandTransition,
+    bind_historical_face_operand_candidates, keep_changed_candidates, FaceOperandTransition,
 };
 use crate::history::fallback_face::Withdrawals;
 use crate::loss::F3dLossCode;
@@ -110,6 +109,7 @@ where
     let histories = Vec::new();
     let held = cadmpeg_f3d_native::history_records::HeldTopologies::new(&histories);
     let mut withdrawals = Withdrawals::default();
+    let state_index = crate::history::state_index::StateIndex::new(std::sync::Arc::new(previous));
     bind_historical_face_operand_candidates(
         &mut operand,
         &FaceOperandTransition {
@@ -117,12 +117,13 @@ where
             history: &history,
             state: &history.states()[0],
             previous: &history.states()[1],
-            topology: &previous,
+            topology: state_index.topology(),
             held: &held,
         },
         &[super::group(0x10_0000_0000, 21, 10)],
         &std::iter::once((recipe_id.as_str(), SHARED)).collect(),
-        &mut FaceOperandCaches::default(),
+        &state_index,
+        &mut crate::history::topology_cache::TopologyQueryCache::default(),
         &mut withdrawals,
     )
     .unwrap();

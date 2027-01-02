@@ -115,6 +115,7 @@ fn bound(
                     ctx,
                 },
             },
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
         )
         .unwrap()
     });

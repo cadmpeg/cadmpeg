@@ -23,9 +23,8 @@ use crate::history::brep_source::historical_brep_source;
 use crate::history::combine_tools::component_of_context;
 use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
 use crate::history::face_recipe::own_name::{faces_with_full_name, named_faces};
-use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
+use crate::history::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
 use crate::history::face_selections::extrude_selection_state;
-use crate::history::recipe_index::RecipeTopologyCache;
 use crate::history::topology_rows;
 use cadmpeg_f3d_native::history_records::states::unique_history_state;
 use cadmpeg_f3d_native::history_records::{
@@ -56,6 +55,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
+    pub(crate) state_indexes: &'a crate::history::state_index::StateIndexStore,
 }
 
 pub(crate) type LimitFaces = Vec<(String, DesignExtrudeLimitFace)>;
@@ -427,17 +427,18 @@ impl Inputs<'_> {
         (operand, withdrawn): (&DesignFaceOperand, Option<i64>),
         losses: &mut Vec<LossNote>,
     ) -> Result<Option<(DesignExtrudeLimitFace, bool)>, CodecError> {
-        let Some((brep_source, topology)) =
-            historical_brep_source(&history.id).zip(history.topology(state))
+        let Some((brep_source, shared_state)) =
+            historical_brep_source(&history.id).zip(self.state_indexes.get(history, state))
         else {
             return Ok(None);
         };
+        let topology = shared_state.topology();
         let mut named_operand = operand.clone();
-        let mut recipes = RecipeTopologyCache::default();
+        let recipe_topology = shared_state.recipe_topology();
         for reference in &mut named_operand.recipe_references {
-            bind_historical_recipe_reference_candidates(reference, &topology, &mut recipes)?;
+            bind_historical_recipe_reference_candidates(reference, recipe_topology)?;
         }
-        let named = named_faces(&named_operand, &topology);
+        let named = named_faces(&named_operand, topology);
         let placement = places.target.place.placement_in(&places.own.place);
         let caps = match limit {
             FaceLimit::Start(_) => self.new_planes(extrusion),
@@ -447,12 +448,12 @@ impl Inputs<'_> {
             let placement = placement?;
             match limit {
                 FaceLimit::Start(offset) => {
-                    let start = moved(outward_plane(&topology, slot)?, placement)?;
+                    let start = moved(outward_plane(topology, slot)?, placement)?;
                     self.starts_at(extrusion, &caps, start, offset?)
                 }
                 FaceLimit::End(offset) => {
                     let offset = offset?;
-                    let target = moved(end_plane(&topology, slot, offset)?, placement)?;
+                    let target = moved(end_plane(topology, slot, offset)?, placement)?;
                     Some(self.ends_at(&caps, target, offset))
                 }
             }
@@ -461,7 +462,7 @@ impl Inputs<'_> {
         // do not.
         let fully_named = if named.is_empty() && !places.same_component() {
             let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-            match faces_with_full_name(&named_operand, &topology, &work) {
+            match faces_with_full_name(&named_operand, topology, &work) {
                 Ok(faces) => faces,
                 Err(BudgetExhausted) => {
                     losses.push(crate::history::deleted_named_face::work_exceeded(operand));
@@ -482,14 +483,13 @@ impl Inputs<'_> {
             .filter(|slot| agrees(*slot).unwrap_or_default())
             .collect::<BTreeSet<_>>();
         let confirmed = sole(agreeing.iter().copied());
-        let recipe_index = std::cell::OnceCell::new();
-        let recipes = || recipe_index.get_or_init(|| FaceRecipeIndex::new(&topology));
+        let recipes = shared_state.face_recipes();
         let slot = confirmed
             .or_else(|| withdrawn.filter(|slot| candidates.contains(slot)))
             .or_else(|| sole(named.iter().chain(&fully_named).copied()))
             .or_else(|| {
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-                match recipes().resolve_own_name(&named_operand, &topology, &work) {
+                match recipes.resolve_own_name(&named_operand, topology, &work) {
                     Ok(face) => face,
                     Err(BudgetExhausted) => {
                         losses.push(crate::history::deleted_named_face::work_exceeded(operand));
@@ -508,8 +508,7 @@ impl Inputs<'_> {
                 } else {
                     &named
                 };
-                let mut closest = match recipes().closest_named_faces(&named_operand, equal, &work)
-                {
+                let mut closest = match recipes.closest_named_faces(&named_operand, equal, &work) {
                     Ok(closest) => closest,
                     Err(BudgetExhausted) => {
                         losses.push(crate::history::deleted_named_face::work_exceeded(operand));

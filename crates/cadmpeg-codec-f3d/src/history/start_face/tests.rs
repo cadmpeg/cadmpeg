@@ -156,6 +156,7 @@ fn started(case: &Case) -> Vec<i64> {
             )]),
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
+            state_indexes: &crate::history::state_index::StateIndexStore::default(),
         },
     );
     let [operand] = operands;

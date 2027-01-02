@@ -169,9 +169,11 @@ pub(super) fn resolve_draft_face_by_surface_transition(
         .then_some(face);
     }
     let mut changed = None;
+    let preceding_faces = cadmpeg_f3d_native::history_records::FamilySlots::new(&preceding.faces);
+    let result_faces = cadmpeg_f3d_native::history_records::FamilySlots::new(&result.faces);
     for face in candidates
         .into_iter()
-        .filter(|face| preceding.faces.contains(face) && result.faces.contains(face))
+        .filter(|face| preceding_faces.contains(*face) && result_faces.contains(*face))
         .filter(|face| {
             draft_surface_geometry(preceding, *face)
                 .zip(draft_surface_geometry(result, *face))

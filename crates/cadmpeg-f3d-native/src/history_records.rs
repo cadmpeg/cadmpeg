@@ -2954,6 +2954,7 @@ pub mod face_points;
 pub mod fast_map;
 pub mod framing;
 pub mod keyed_rows;
+pub mod state_index;
 pub mod states;
 pub mod surface_rows;
 pub mod tail;
