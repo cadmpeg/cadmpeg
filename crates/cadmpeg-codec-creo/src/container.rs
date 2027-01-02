@@ -1642,6 +1642,12 @@ pub(crate) fn charge_packed_row_readings(
                     reading.replaced
                 ))
             }
+            surface::KeptRowReading::RowStarts => {
+                crate::loss::CreoLossCode::SurfaceRowStartReading.note(format!(
+                    "{place} has more row headers than its count; it keeps those at row starts, which its edges name, and reads {} as bytes of row bodies",
+                    reading.replaced
+                ))
+            }
             surface::KeptRowReading::Overfull { declared } => {
                 crate::loss::CreoLossCode::SurfaceArrayOverfull.note(format!(
                     "{place} holds {} candidate rows, more than its declared count {declared}; all rows of the frame are withheld",

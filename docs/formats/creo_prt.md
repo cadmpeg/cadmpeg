@@ -717,9 +717,21 @@ start a sibling surface row. The header of a row that starts at the frame start 
 after `e3` owns its bytes, and no other row starts in them. The count is the frame's slot extent; a slot may
 have no materialized fixed-prefix row header. Every unique validated row inside
 the frame is retained when the validated-row count does not exceed the stored
-count. More validated headers than slots makes the frame invalid and withholds
-all rows from it. A frame is complete only when its number of unique validated
-rows equals the stored count. Datum and prototype joins require a complete
+count. In a frame with more validated headers than slots, the named-record row
+and the headers that start at the frame start or after `e3` are the rows when
+four conditions hold: they are as many as the slots and have different
+identifiers; the section has one `crv_array` and all the edges that it counts
+are read (§4); an edge names each of them as `F0` or `F1`; and no edge names the
+identifier of another header of the frame. The other headers
+are then bytes of row bodies, and the frame is charged one
+`creo/geometry.surface-row-start-reading` diagnostic with their number. An edge
+can also name a surface that has no row, so a name without the count selects no
+row. In all other cases more validated headers than slots makes the frame
+invalid, withholds all rows from it, and charges one
+`creo/container.surface-array-overfull` loss with the number of the headers. A
+frame is complete only when its number of unique validated rows equals the
+stored count.
+Datum and prototype joins require a complete
 frame and do not use rows from an incomplete frame.
 
 A positional surface parameter body ends at its compound close, the next validated surface-row header, or a named-record header. A named-record boundary has `e0`, a field-type byte in `00..24`, a nonempty ASCII identifier beginning with a letter, and a null terminator. An `e0` byte inside an opaque numeric or pointer token is not a boundary.
@@ -3471,9 +3483,10 @@ that boundary; retained prefix fields alone do not prove a complete row.
 `<count>` is the frame slot extent. The frame ends at the next `crv_array`,
 `lo_array`, `qlt_array`, or `srf_array` label. A complete positional row must
 have all seven prefix fields and a row-close `e3`. Rows are retained only
-while their count does not exceed the frame extent. An unresolvable row
-boundary or an overfull frame withholds the affected positional rows. The row
-body is retained as exact native bytes and has no neutral loop meaning.
+while their count does not exceed the frame extent, or where §3 selects the
+rows of an overfull frame. An unresolvable row boundary or any other overfull
+frame withholds the affected positional rows. The row body is retained as exact
+native bytes and has no neutral loop meaning.
 
 ## 4. Curve namespace: `crv_array`
 
