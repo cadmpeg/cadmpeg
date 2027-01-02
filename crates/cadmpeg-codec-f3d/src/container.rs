@@ -256,11 +256,18 @@ impl KernelFraming {
     }
 }
 
-/// The history partition of one stream, framed once at scan time.
+/// What the scan stage found in the history partition of one stream.
+#[derive(Debug, Clone)]
+pub(crate) enum ScannedHistory {
+    Unusable,
+    Framed(Arc<FramedHistory>),
+}
+
+/// The framing of a history partition with state headers.
 #[derive(Debug)]
-pub(crate) struct ScannedHistory {
+pub(crate) struct FramedHistory {
     pub(crate) framing: HistoryFraming,
-    pub(crate) index: Option<HistoryHeaderIndex>,
+    pub(crate) index: HistoryHeaderIndex,
 }
 
 #[derive(Debug, Clone)]
@@ -271,7 +278,7 @@ pub(crate) struct BrepFacts {
     pub(crate) empty_history: bool,
     pub(crate) sha256: Option<Sha256Digest>,
     pub(crate) history_boundary: Option<usize>,
-    pub(crate) scanned_history: Option<Arc<ScannedHistory>>,
+    pub(crate) scanned_history: Option<ScannedHistory>,
     pub(crate) lazy: bool,
 }
 
@@ -1201,7 +1208,7 @@ struct InspectedBrep {
     sha: Option<Sha256Digest>,
     empty_history: bool,
     history_boundary: Option<usize>,
-    scanned_history: Option<Arc<ScannedHistory>>,
+    scanned_history: Option<ScannedHistory>,
 }
 
 impl InspectedBrep {
@@ -1327,9 +1334,16 @@ fn inspect_brep_with_header(
             .map_or(cadmpeg_asm::kernel_header::RefWidth::Eight, |header| {
                 header.width
             });
-        let framing = HistoryFraming::scan(buf, width, history_boundary.unwrap_or(0));
-        let index = HistoryHeaderIndex::read_from_framing(buf, width, &framing);
-        Some(Arc::new(ScannedHistory { framing, index }))
+        let mut framing = HistoryFraming::scan(buf, width, history_boundary.unwrap_or(0));
+        Some(
+            match HistoryHeaderIndex::read_from_framing(buf, width, &framing) {
+                Some(index) => {
+                    framing.delta_offsets.shrink_to_fit();
+                    ScannedHistory::Framed(Arc::new(FramedHistory { framing, index }))
+                }
+                None => ScannedHistory::Unusable,
+            },
+        )
     } else {
         None
     };

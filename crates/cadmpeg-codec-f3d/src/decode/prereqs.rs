@@ -238,10 +238,10 @@ fn decode_history_index(
     let headers = Schedule::default().map(breps.len(), |at| {
         let brep = &breps[at];
         if let Some(scanned) = &brep.scanned_history {
-            return Ok(scanned
-                .index
-                .as_ref()
-                .map(|index| index.history(&brep.name)));
+            return Ok(match scanned {
+                container::ScannedHistory::Framed(framed) => Some(framed.index.history(&brep.name)),
+                container::ScannedHistory::Unusable => None,
+            });
         }
         scan.with_entry_bytes(&brep.name, |bytes| {
             Ok(

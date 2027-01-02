@@ -137,7 +137,10 @@ fn solid() -> (FeatureId, BodyKind) {
 fn a_history_framed_before_binding_decodes_the_same_states() {
     let width = RefWidth::Four;
     let bytes = carrier_bytes(width);
-    let decode = |framing: Option<&HistoryFraming>| {
+    let history_start = HistoryFraming::scan(&bytes, width, 0)
+        .partition_start()
+        .expect("history partition");
+    let decode = |boundary: usize, framing: Option<&HistoryFraming>| {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
@@ -148,7 +151,7 @@ fn a_history_framed_before_binding_decodes_the_same_states() {
             &bytes,
             ("", "test"),
             width,
-            0,
+            boundary,
             framing,
             &Arc::new(HistoryArchivePool::new()),
             &mut super::super::BindingBudget {
@@ -162,12 +165,15 @@ fn a_history_framed_before_binding_decodes_the_same_states() {
         .unwrap();
         history
     };
-    let framed = decode(Some(&HistoryFraming::scan(&bytes, width, 0)));
-    assert!(framed
-        .states()
-        .iter()
-        .any(|state| state.transition.is_some()));
-    assert_eq!(framed, decode(None));
+    for boundary in [0, history_start] {
+        let framing = HistoryFraming::scan(&bytes, width, boundary);
+        let framed = decode(boundary, Some(&framing));
+        assert!(framed
+            .states()
+            .iter()
+            .any(|state| state.transition.is_some()));
+        assert_eq!(framed, decode(boundary, None));
+    }
 }
 #[test]
 fn a_body_reads_at_an_earlier_state_and_at_the_last_one() {

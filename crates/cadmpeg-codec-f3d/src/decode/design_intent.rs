@@ -437,10 +437,10 @@ fn decode_asm_history(
             (scan.pool_scope(), &history_brep.name),
             history_ref_width(history_brep),
             history_brep.history_boundary.unwrap_or(0),
-            history_brep
-                .scanned_history
-                .as_deref()
-                .map(|scanned| &scanned.framing),
+            match &history_brep.scanned_history {
+                Some(container::ScannedHistory::Framed(framed)) => Some(&framed.framing),
+                Some(container::ScannedHistory::Unusable) | None => None,
+            },
             scan.history_pool(),
             budget,
         );
