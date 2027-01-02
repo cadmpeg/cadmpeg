@@ -1458,6 +1458,14 @@ pub enum SketchRelation<S: SketchSpace> {
             deserialize_with = "deserialize_doubled"
         )]
         doubled: Option<bool>,
+        /// Where each operand that is a circle or an arc is measured, where
+        /// the source states it. Without it, the distance is the shortest one.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_sides"
+        )]
+        sides: Option<[CircleSide; 2]>,
         /// The value.
         value: Dimension<Length>,
     },
@@ -1646,6 +1654,33 @@ pub enum AngleSector {
     },
     /// A sector whose meaning is not established.
     Native(NonBlankString),
+}
+
+/// The place of a circle or an arc that a distance is measured at, on the line
+/// of the distance through its center. Each other operand has `Center`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum CircleSide {
+    /// The center, or the operand itself.
+    Center,
+    /// The side toward the other operand.
+    Near,
+    /// The side away from the other operand.
+    Far,
+}
+
+impl CircleSide {
+    /// What `radius` adds to the distance from the center.
+    #[must_use]
+    pub fn reach(self, radius: f64) -> f64 {
+        match self {
+            Self::Center => 0.0,
+            Self::Near => -radius,
+            Self::Far => radius,
+        }
+    }
 }
 
 /// What a radial dimension measures.

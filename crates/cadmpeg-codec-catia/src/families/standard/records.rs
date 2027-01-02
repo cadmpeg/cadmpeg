@@ -6,6 +6,7 @@
 //! inline big-endian curved-surface parameter block.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::decode::index_from_u32;
 
@@ -522,7 +523,8 @@ pub(super) fn pair_standard_populations(
         layout.face_run.face_count() == population.roster.faces
             && layout.edge_count == population.edges
     };
-    let mut selected = Vec::with_capacity(layouts.len());
+    let mut selected = Vec::new();
+    selected.try_reserve_exact(layouts.len()).ok()?;
     let mut next = 0_usize;
     for layout in layouts {
         let open = populations.get(next..)?;
@@ -535,7 +537,8 @@ pub(super) fn pair_standard_populations(
     }
     let mut end = populations.len();
     for (layout, (_, last)) in layouts.iter().zip(&mut selected).rev() {
-        *last = populations[..end]
+        *last = populations
+            .get(..end)?
             .iter()
             .rposition(|population| fits(layout, population))?;
         end = *last;
@@ -784,7 +787,7 @@ pub(super) fn unique_surface_chain(
 ) -> Option<Vec<StandardSurfaceRecord>> {
     let table = standard_surface_record_table(brep);
     let mut chains = table
-        .chains(vec![false; table.records.len()])
+        .chains((0..table.records.len()).map(|_| false).collect())
         .into_iter()
         .filter(|chain| chain.faces == face_count);
     let chain = chains.next()?;
@@ -811,7 +814,7 @@ impl<'a> PointRunPopulations<'a> {
         let mut curve_runs = RowRuns::default();
         let mut vertex_runs = RowRuns::default();
         let mut populations = Vec::new();
-        for roster in table.chains(vec![false; table.records.len()]) {
+        for roster in table.chains((0..table.records.len()).map(|_| false).collect()) {
             let Some(curves) = curve_runs.at(roster.end, |position| {
                 point_run_curve_at(brep, position).map(|(_, end)| (end, 0))
             }) else {

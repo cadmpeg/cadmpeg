@@ -65,10 +65,7 @@ pub(super) fn state(
     }
     let reach = sole.and_then(|places| source.read.profile_reach(places, source.component, picks));
     let Some(reach) = reach else {
-        if !source
-            .read
-            .profiles_stand(stored, source.component, picks, agree)
-        {
+        if !needs_no_context(stored, picks, source) {
             source.unread.push(HOLDER);
         }
         return;
@@ -123,6 +120,32 @@ fn coincides(places: &DesignProfilePlaces) -> bool {
         .source
         .placement_in(&places.own)
         .is_some_and(|picked| agree(Transform::identity(), picked))
+}
+
+/// Whether `picks` need no context: the component of each one and the component
+/// of the feature had one frame at the pick, and they have it now.
+fn needs_no_context(stored: &[DesignProfilePlaces], picks: &[Picked], source: &Source<'_>) -> bool {
+    stored.iter().all(coincides)
+        && source
+            .read
+            .profiles_stand(stored, source.component, picks, agree)
+}
+
+/// Whether `pick` states the component that holds it. The context of a datum is
+/// stated after the operation is read.
+fn states_component(pick: &Picked, source: &Source<'_>) -> bool {
+    let PickTarget::Datum { feature, .. } = &pick.target else {
+        return pick.context.is_some();
+    };
+    pick.context.is_some()
+        || source
+            .read
+            .datum_reach(
+                source.scope,
+                source.component,
+                (feature, picked_record(pick)),
+            )
+            .is_some_and(|reach| reach.context.is_some())
 }
 
 /// The record that names `pick`.
@@ -273,12 +296,22 @@ pub(in crate::design_v11) fn state_revolve(
             .filter(|places| !held.contains(places))
             .all(|places| stands(places, source)),
         None => {
+            let have_one_frame = || {
+                [(of_profile, profile_picks), (of_axis, axis_picks)]
+                    .into_iter()
+                    .filter(|(_, picks)| {
+                        picks.is_empty() || !picks.iter().all(|pick| states_component(pick, source))
+                    })
+                    .filter_map(|(places, _)| places)
+                    .all(coincides)
+            };
             stored.iter().all(|places| stands(places, source))
                 && (held.is_empty()
                     || picks.is_empty()
-                    || source
-                        .read
-                        .profiles_stand(&held, source.component, &picks, agree))
+                    || have_one_frame()
+                        && source
+                            .read
+                            .profiles_stand(&held, source.component, &picks, agree))
         }
     };
     if !stands {
@@ -336,10 +369,7 @@ pub(in crate::design_v11) fn state_split(
     let places = stored.find(|places| places.group_record_index == record)?;
     let Some(reach) = source.read.profile_reach(places, source.component, picks) else {
         let stored = std::slice::from_ref(places);
-        if !source
-            .read
-            .profiles_stand(stored, source.component, picks, agree)
-        {
+        if !needs_no_context(stored, picks, source) {
             source.unread.push(OPERAND_HOLDER);
         }
         return Some(record);

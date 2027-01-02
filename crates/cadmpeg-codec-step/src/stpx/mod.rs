@@ -1761,9 +1761,8 @@ fn resolve_external_part21_members(
             None => {}
         }
 
-        let member_view = match zip.archive.open(ctx, entry_name) {
+        let member_view = match ctx.run_part(|| zip.archive.open(ctx, entry_name))? {
             Ok(view) => view,
-            Err(err @ CodecError::ResourceLimit(_)) => return Err(err),
             Err(err) => {
                 let reason = err.to_string();
                 losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
@@ -1790,9 +1789,10 @@ fn resolve_external_part21_members(
             resolved_members.insert(entry_name.to_owned(), ResolvedMember::Unavailable(reason));
             continue;
         }
-        let (exchange, diagnostics) = match crate::parse::parse(member_bytes, ctx) {
+        let (exchange, diagnostics) = match ctx
+            .run_part(|| crate::parse::parse(member_bytes, ctx))?
+        {
             Ok(parsed) => parsed,
-            Err(err @ CodecError::ResourceLimit(_)) => return Err(err),
             Err(err) => {
                 let reason = err.to_string();
                 losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
@@ -1803,17 +1803,18 @@ fn resolve_external_part21_members(
             }
         };
         let member_hints = pmi::Part21MemberHints::from_exchange(&exchange);
-        let mut part_decoded = match crate::reader::decode_exchange(
-            member_bytes,
-            exchange,
-            &diagnostics,
-            ctx,
-            token,
-            crate::reader::Packaging::Zip { root: entry_name },
-            Sha256Digest::digest(member_bytes),
-        ) {
+        let mut part_decoded = match ctx.run_part(|| {
+            crate::reader::decode_exchange(
+                member_bytes,
+                exchange,
+                &diagnostics,
+                ctx,
+                token,
+                crate::reader::Packaging::Zip { root: entry_name },
+                Sha256Digest::digest(member_bytes),
+            )
+        })? {
             Ok(decoded) => decoded,
-            Err(err @ CodecError::ResourceLimit(_)) => return Err(err),
             Err(err) => {
                 let reason = err.to_string();
                 losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(

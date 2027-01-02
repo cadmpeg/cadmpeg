@@ -280,7 +280,7 @@ fn parse(mut stream: View<'_>) -> Option<BTreeMap<&'_ str, Entry<'_>>> {
             TYPE_EMPTY if count == 0 => Vec::new(),
             TYPE_INT => {
                 let count = stream.counted(u64::try_from(count).ok()?, 4)?.get();
-                let mut out = Vec::with_capacity(count);
+                let mut out = Vec::new();
                 for _ in 0..count {
                     out.push(PropValue::Int(stream.i32_le()?));
                 }
@@ -288,7 +288,7 @@ fn parse(mut stream: View<'_>) -> Option<BTreeMap<&'_ str, Entry<'_>>> {
             }
             TYPE_STRING => {
                 let count = stream.counted(u64::try_from(count).ok()?, 2)?.get();
-                let mut out = Vec::with_capacity(count);
+                let mut out = Vec::new();
                 for _ in 0..count {
                     out.push(PropValue::String(framed_text(&mut stream)?));
                 }
@@ -296,7 +296,7 @@ fn parse(mut stream: View<'_>) -> Option<BTreeMap<&'_ str, Entry<'_>>> {
             }
             TYPE_REAL => {
                 let count = stream.counted(u64::try_from(count).ok()?, 8)?.get();
-                let mut out = Vec::with_capacity(count);
+                let mut out = Vec::new();
                 for _ in 0..count {
                     let value = stream.f64_le()?;
                     if !value.is_finite() {

@@ -4,6 +4,8 @@
 //! structured `KeyCreator` / CADKEY header/body key-value records.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -256,7 +258,7 @@ fn decode_bounded_text(
 /// Scans ASCII/UTF-8 and UTF-16LE `Key=Value` or `Key: Value` pairs from a
 /// bounded `KeyCreator` / CADKEY header or metadata slice.
 pub(crate) fn extract_key_value_metadata(slice: &[u8], meta: &mut CkdMetadata) {
-    let capped = &slice[..slice.len().min(MAX_KEY_VALUE_SCAN_BYTES)];
+    let capped = slice.get(..MAX_KEY_VALUE_SCAN_BYTES).unwrap_or(slice);
     for record in capped.split(|&b| b == b'\n' || b == b'\r' || b == 0) {
         if record.len() < 3 || record.len() > 1024 {
             continue;
@@ -284,17 +286,18 @@ fn extract_utf16le_key_values(slice: &[u8], meta: &mut CkdMetadata) {
             break;
         };
         if !preceded_by_ascii
-            && slice[index].is_ascii_alphabetic()
+            && slice.get(index).is_some_and(u8::is_ascii_alphabetic)
             && slice.get(first_hi_idx) == Some(&0)
         {
             let start = index;
             let mut decoded = String::new();
             while let Some(hi_idx) = index.checked_add(1) {
-                if hi_idx >= slice.len() || decoded.len() >= MAX_UTF16_LINE_CHARS {
+                if decoded.len() >= MAX_UTF16_LINE_CHARS {
                     break;
                 }
-                let lo = slice[index];
-                let hi = slice[hi_idx];
+                let (Some(&lo), Some(&hi)) = (slice.get(index), slice.get(hi_idx)) else {
+                    break;
+                };
                 if hi == 0 && (0x20..=0x7e).contains(&lo) {
                     decoded.push(char::from(lo));
                     let Some(next) = index.checked_add(2) else {

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Standalone CATIA V5 Graphical Representation (`.cgr`) decode.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerEntry, EntryStorage, VerbatimLabel};
@@ -10,6 +13,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::report::decode::DecodeTransfer;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart};
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, ContainerKind, ContainerSummary, SourceFidelity};
 
@@ -27,15 +31,27 @@ fn open_with_scene_graph(
     let (scene_graph, dialect) = if !parsed.is_standalone_cgr {
         (None, CgrDialect::Unknown)
     } else if let Some(dir) = &parsed.directory {
-        match container::scene_graph_bytes(ctx, root.window(), dir)? {
-            Some(sg_bytes) => {
+        match ctx.run_part(|| container::scene_graph_bytes(ctx, root.window(), dir))? {
+            Ok(Some(sg_bytes)) => {
                 let info = scene_graph::inspect(&sg_bytes, &work, &mut parsed.losses);
                 let dialect = info.dialect();
                 (Some(info), dialect)
             }
-            None => {
+            Ok(None) => {
                 parsed.losses.push(CgrLossCode::DirectoryUnreadable.note(
                     "outer directory lists SceneGraph descriptors with no uniquely largest logical length",
+                ));
+                (None, CgrDialect::Unknown)
+            }
+            Err(err) => {
+                if let Some(sg_desc) = dir.descriptors.iter().find(|d| d.name == "SceneGraph") {
+                    let part = container::descriptor_part(root.window(), sg_desc, dir.base);
+                    parsed
+                        .given_up
+                        .push(ctx.give_up_part(part, Cause::Unreadable, err)?);
+                }
+                parsed.losses.push(CgrLossCode::DirectoryUnreadable.note(
+                    "outer SceneGraph logical stream could not be reconstructed within bounds",
                 ));
                 (None, CgrDialect::Unknown)
             }
@@ -126,7 +142,8 @@ pub(crate) fn summary(
 }
 
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-    let (parsed, scene_graph, dialect) = open_with_scene_graph(ctx, root)?;
+    let (mut parsed, scene_graph, dialect) = open_with_scene_graph(ctx, root)?;
+    let given_up = std::mem::take(&mut parsed.given_up);
     let mut losses = parsed.losses;
     let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();
 
@@ -327,7 +344,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         DialectLayers::of(dialect.dialect_match()),
         attributes,
     ));
-    let source_fidelity = SourceFidelity::for_root(root);
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
     body.losses = losses;
     Ok(Decoded {

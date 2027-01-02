@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -36,6 +35,22 @@ pub(super) const AUXILIARY_CARRIER: &str = SKETCH_CARRIERS[7];
 
 pub(super) fn is_sketch_carrier(name: &str) -> bool {
     SKETCH_CARRIERS.contains(&name)
+}
+
+/// Where one side of a sweep ends, with the amount `A` that it states.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum ReadTermination<A> {
+    Blind(A),
+    ThroughAll,
+    ToFirst,
+    ToLast,
+    ToFace {
+        selection: ReadSelection,
+        offset: Option<cadmpeg_ir::scalar::Length>,
+    },
+    ToShape {
+        selection: ReadSelection,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -398,7 +413,6 @@ impl ReadMultiFace {
 }
 
 pub(super) fn allow_multi(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
 ) -> Result<Option<ReadMultiFace>, CodecError> {
@@ -408,9 +422,7 @@ pub(super) fn allow_multi(
     } else if crate::native::property(properties, name).is_none() {
         ReadMultiFace::Absent
     } else {
-        ReadMultiFace::Stored(required!(super::bool_selector(
-            ctx, properties, name, false
-        )?))
+        ReadMultiFace::Stored(required!(super::bool_selector(properties, name, false)))
     }))
 }
 

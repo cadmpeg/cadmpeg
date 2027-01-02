@@ -3,6 +3,7 @@
 //! display flags into neutral CADIR B-rep topology and carriers.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 mod curves;
 mod face;
@@ -368,7 +369,7 @@ fn emit_definition(
         });
     }
 
-    let mut prepared_faces = Vec::with_capacity(def.faces.len());
+    let mut prepared_faces = Vec::new();
     for face in &def.faces {
         if let Some(pf) = prepare_face(def_key, face, def, &vertex_pts, &edges, losses) {
             prepared_faces.push(pf);
@@ -485,11 +486,11 @@ fn emit_definition(
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(pf.plane)),
             ));
 
-            let mut loop_ids = Vec::with_capacity(pf.loops.len());
+            let mut loop_ids = Vec::new();
             for lp in &pf.loops {
                 let l_id = ids::loop_id(def_key, face_key, lp.source_ordinal);
                 let n_co = lp.coedges.len();
-                let mut ring_coedge_ids: Vec<CoedgeId> = Vec::with_capacity(n_co);
+                let mut ring_coedge_ids: Vec<CoedgeId> = Vec::new();
                 for co_ord in 0..n_co {
                     let (e_idx, raw_rev) = if flip_solid {
                         let rev_idx = n_co
@@ -605,7 +606,7 @@ fn emit_definition(
         let all_hidden = group
             .iter()
             .all(|idx| def.edges[idx.index()].flags.is_hidden());
-        let mut wire_edge_ids = Vec::with_capacity(group.len());
+        let mut wire_edge_ids = Vec::new();
         for e_idx in &group {
             if let Some((e_id, _)) = emitter.ensure_edge(*e_idx, ir, !all_hidden) {
                 wire_edge_ids.push(e_id);

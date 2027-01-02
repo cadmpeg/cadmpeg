@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::vecmath::EPS_RADIUS_AGREEMENT;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
@@ -18,7 +19,6 @@ use super::{
     PositionalRuledRail, SurfaceKind,
 };
 
-const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 const EPS_SWEEP_AGREEMENT: f64 = 1.0e-6;
 const EPS_FRAME_UNIT: f64 = 1.0e-6;
 const LINEAR_KIND: SurfaceKind = SurfaceKind::Extrusion(ExtrusionVariant::Linear);

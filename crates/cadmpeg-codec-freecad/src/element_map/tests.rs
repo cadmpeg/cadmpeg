@@ -55,7 +55,7 @@ fn test_property(type_name: &str, raw_xml: &str) -> PropertyRecord {
         owner: "fcstd:test:object#Shape".into(),
         name: "Shape".into(),
         type_name: type_name.into(),
-        family: crate::native::PropertyFamily::Unknown,
+        family: crate::property_type::PropertyFamily::Unknown,
         status: None,
         body: crate::native::PropertyBody::Persisted {
             values: Vec::new(),

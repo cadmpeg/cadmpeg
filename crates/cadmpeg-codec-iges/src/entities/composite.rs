@@ -2,6 +2,7 @@
 //! Ordered composite-curve projection.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::curve_conversion::TURN_ARCS;
 use super::curve_uses::agreed_range;
@@ -73,14 +74,14 @@ fn transform_nurbs_curve(
     let (degree, knots, poles, periodic) = nurbs.into_parts();
     let poles = match poles {
         NurbsPoles3::Polynomial { points } => {
-            let mut mapped = Vec::with_capacity(points.len());
+            let mut mapped = Vec::new();
             for point in points {
                 mapped.push(transform.apply_point(point.get())?);
             }
             NurbsPoles3::Polynomial { points: mapped }
         }
         NurbsPoles3::Rational { points } => {
-            let mut mapped = Vec::with_capacity(points.len());
+            let mut mapped = Vec::new();
             for pole in points {
                 mapped.push(WeightedPole3 {
                     point: transform.apply_point(pole.point.get())?,
@@ -282,7 +283,7 @@ pub(super) struct CompositeIndex {
 
 impl CompositeIndex {
     pub(super) fn from_ir(ir: &CadIr) -> Self {
-        let mut curve_positions = HashMap::with_capacity(ir.geometry.curves.len());
+        let mut curve_positions = HashMap::new();
         for (position, curve) in ir.geometry.curves.iter().enumerate() {
             curve_positions.entry(curve.id.clone()).or_insert(position);
         }
@@ -297,8 +298,7 @@ impl CompositeIndex {
             }
         }
         let records = TopologyRecords::new(&ir.geometry);
-        let mut vertex_points =
-            HashMap::<VertexId, FinitePoint3>::with_capacity(ir.geometry.vertices.len());
+        let mut vertex_points = HashMap::<VertexId, FinitePoint3>::new();
         for vertex in &ir.geometry.vertices {
             if let Some(point) = records.points(vertex.point.as_str()) {
                 (vertex_points.entry(vertex.id.clone())).or_insert(point.position());

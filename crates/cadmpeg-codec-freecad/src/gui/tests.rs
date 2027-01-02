@@ -682,6 +682,12 @@ fn quarantines_ambiguous_gui_containers_and_names() {
 }
 
 #[test]
+fn quarantines_a_view_provider_inside_a_view_provider() {
+    let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="2"><ViewProvider name="Outer"><Properties Count="0"/><ViewProvider name="Model"><Properties Count="0"/></ViewProvider></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
+    assert_gui_given_up(decode_gui(MODEL_DOCUMENT, gui));
+}
+
+#[test]
 fn gui_property_counts_ignore_nested_extension_properties() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="App::Feature" name="Model" id="1"/></Objects>

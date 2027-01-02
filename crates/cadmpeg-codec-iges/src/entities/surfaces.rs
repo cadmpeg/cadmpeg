@@ -2559,7 +2559,19 @@ pub(super) fn project(
             Ok(())
         };
     let staged = ctx.try_map_chunks(&type128_entries, TYPE128_CHUNK, |ctx, entry| {
-        stage_type128_entry(entry, &entries, &records, global, ctx)
+        match ctx.run_part(|| stage_type128_entry(entry, &entries, &records, global, ctx))? {
+            Ok(staged) => Ok::<_, CodecError>(staged),
+            Err(error) => {
+                let mut entry_losses = Vec::new();
+                super::push_geometry_loss(
+                    &mut entry_losses,
+                    entry,
+                    Cause::Unreadable.of(&error),
+                    format_args!("{error}"),
+                );
+                Ok((entry_losses, None))
+            }
+        }
     })?;
     for (entry_losses, staged) in staged {
         commit_type128(entry_losses, staged)?;

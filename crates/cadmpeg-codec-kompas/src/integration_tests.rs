@@ -519,3 +519,43 @@ fn a_stream_with_a_damaged_chain_is_given_up_once() {
         .iter()
         .all(|loss| loss.code.local_code() != "container.noncanonical"));
 }
+
+#[test]
+fn isolates_part_limit_on_zip_manifest_and_survives_truncation() {
+    use cadmpeg_core::decode::LimitScope;
+
+    let zip_bytes = synthetic_m3d_zip_deflated_utf16();
+    let mut part_opts = DecodeOptions::default();
+    part_opts.policy.limits.max_decompressed_bytes_per_expand = 16;
+    let decoded = KompasCodec
+        .decode(&mut std::io::Cursor::new(&zip_bytes), &part_opts)
+        .expect("per-expand refusal on XML manifest must not abort KOMPAS ZIP");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| KompasLossCode::ManifestUnreadable.matches(l)));
+
+    let len = zip_bytes.len();
+    for cut in [0, 1, 16, len / 2, len - 1] {
+        drop(KompasCodec.inspect(
+            &mut std::io::Cursor::new(&zip_bytes[..cut]),
+            &InspectOptions::default(),
+        ));
+        drop(KompasCodec.decode(
+            &mut std::io::Cursor::new(&zip_bytes[..cut]),
+            &DecodeOptions::default(),
+        ));
+    }
+
+    let mut session_opts = DecodeOptions::default();
+    session_opts.policy.limits.max_input_bytes = 0;
+    let err = KompasCodec
+        .decode(&mut std::io::Cursor::new(&zip_bytes), &session_opts)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}

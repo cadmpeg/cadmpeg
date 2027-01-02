@@ -9,8 +9,7 @@ use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, NonZeroLength, PositiveLengt
 use super::operand::{Links, ReadEdges, ReadFaces, ReadSelection};
 use super::{
     axis_reference, bool_property, bool_selector, enumeration_selector, nonempty_link,
-    plane_reference, scalar_named, scalar_value, DesignReferenceGraph, PropertyRecord,
-    MAX_SKETCH_RECORDS,
+    plane_reference, scalar_named, DesignReferenceGraph, PropertyRecord, MAX_SKETCH_RECORDS,
 };
 use crate::native::property;
 use crate::real_list;
@@ -105,14 +104,13 @@ pub(crate) struct ReadDraft {
 }
 
 pub(super) fn read_fillet(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
     entries: &std::collections::HashMap<&str, &[u8]>,
     links: &Links<'_>,
 ) -> Result<Option<ReadFillet>, CodecError> {
     if kind != "Part::Fillet" {
-        let edges = required!(design_edges(ctx, kind, properties, links)?);
+        let edges = required!(design_edges(kind, properties, links)?);
         let radius = required!(PositiveLength::from_assigned_real(required!(scalar_named(
             properties, "Radius"
         ))));
@@ -131,7 +129,6 @@ pub(super) fn read_fillet(
 }
 
 pub(super) fn read_chamfer(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
     entries: &std::collections::HashMap<&str, &[u8]>,
@@ -139,17 +136,19 @@ pub(super) fn read_chamfer(
     links: &Links<'_>,
 ) -> Result<Option<ReadChamfer>, CodecError> {
     if kind != "Part::Chamfer" {
-        let edges = required!(design_edges(ctx, kind, properties, links)?);
+        let edges = required!(design_edges(kind, properties, links)?);
         let size = required!(chamfer_size(properties));
         let flip = kind == "PartDesign::Chamfer"
-            && required!(bool_selector(ctx, properties, "FlipDirection", false)?);
+            && required!(bool_selector(properties, "FlipDirection", false));
         // A restore exchanges the two sides of a file older than version 1.
         let legacy_flip = kind == "PartDesign::Chamfer"
             && program_version
                 .and_then(crate::native::freecad_program_version)
                 .is_some_and(|version| version < (1, 0))
-            && scalar_named(properties, "ChamferType")
-                .is_some_and(|value| value.get() == 1.0 || value.get() == 2.0);
+            && matches!(
+                enumeration_selector(properties, "ChamferType", 0),
+                Some(1 | 2)
+            );
         return Ok(Some(ReadChamfer {
             edges,
             size,
@@ -181,15 +180,7 @@ pub(super) fn read_chamfer(
 }
 
 fn chamfer_size(properties: &[&PropertyRecord]) -> Option<ReadChamferSize> {
-    let mode = match property(properties, "ChamferType") {
-        None => 0,
-        Some(property) => match scalar_value(property)?.get() {
-            value if value > -1.0 && value < 1.0 => 0,
-            value if (1.0..2.0).contains(&value) => 1,
-            value if (2.0..3.0).contains(&value) => 2,
-            _ => return None,
-        },
-    };
+    let mode = enumeration_selector(properties, "ChamferType", 0)?;
     let length = |name| scalar_named(properties, name).and_then(PositiveLength::from_assigned_real);
     let first = length("Size")?;
     Some(match mode {
@@ -198,25 +189,25 @@ fn chamfer_size(properties: &[&PropertyRecord]) -> Option<ReadChamferSize> {
             first,
             second: length("Size2")?,
         },
-        _ => ReadChamferSize::DistanceAngle {
+        2 => ReadChamferSize::DistanceAngle {
             distance: first,
             angle: scalar_named(properties, "Angle")
                 .map(FiniteReal::get)
                 .filter(|angle| *angle > 0.0 && *angle < 180.0)
                 .and_then(|angle| InteriorAngle::new(angle.to_radians()))?,
         },
+        _ => return None,
     })
 }
 
 fn design_edges(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadEdges>, CodecError> {
     let base = property(properties, "Base").map(|property| links.selection(property));
     if matches!(kind, "PartDesign::Fillet" | "PartDesign::Chamfer")
-        && required!(bool_selector(ctx, properties, "UseAllEdges", false)?)
+        && required!(bool_selector(properties, "UseAllEdges", false))
     {
         return Ok(Some(ReadEdges::All(base)));
     }
@@ -247,7 +238,6 @@ pub(super) fn part_edges(
 }
 
 pub(super) fn read_thickness(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
@@ -256,10 +246,12 @@ pub(super) fn read_thickness(
         required!(scalar_named(properties, "Value")).get()
     ));
     let part = kind == "Part::Thickness";
-    let selection = required!(property(properties, if part { "Faces" } else { "Base" }));
-    if selection.links().is_empty() {
-        return Ok(None);
-    }
+    let faces = required!(super::combine::read_selection(
+        properties,
+        links,
+        if part { "Faces" } else { "Base" },
+        1..
+    ));
     let mode = match property(properties, "Mode") {
         Some(_) => Some(required!(offset_mode(kind, properties))),
         None => None,
@@ -269,15 +261,15 @@ pub(super) fn read_thickness(
             ThicknessClass::Part
         } else {
             ThicknessClass::PartDesign {
-                reversed: required!(bool_selector(ctx, properties, "Reversed", false)?),
+                reversed: required!(bool_selector(properties, "Reversed", false)),
             }
         },
-        faces: ReadFaces::unresolved(links.selection(selection)),
+        faces: ReadFaces::unresolved(faces),
         value,
         mode,
         join: required!(offset_join(kind, properties)),
-        intersection: bool_property(ctx, properties, "Intersection")?,
-        self_intersection: bool_property(ctx, properties, "SelfIntersection")?,
+        intersection: bool_property(properties, "Intersection"),
+        self_intersection: bool_property(properties, "SelfIntersection"),
     }))
 }
 
@@ -350,7 +342,7 @@ pub(super) fn read_draft(
             .and_then(|(origin, normal)| Some((FinitePoint3::new(origin)?, normal))),
         pull_source,
         pull,
-        reversed: required!(bool_selector(ctx, properties, "Reversed", false)?),
+        reversed: required!(bool_selector(properties, "Reversed", false)),
         angle: required!(SlopeAngle::new(angle.get().to_radians())),
     }))
 }
