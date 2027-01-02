@@ -426,13 +426,67 @@ pub(crate) fn project(
     name_bodies(geometry, bodies, inventory);
 }
 
+struct BodyNames<'a> {
+    wrappers_of: HashMap<&'a BodyId, Option<&'a PmDcFeatureProperty>>,
+    labels: HashMap<(&'a str, u32), Option<&'a crate::label::PmDcFeatureLabel>>,
+}
+
+impl<'a> BodyNames<'a> {
+    fn new(bodies: &'a HashMap<String, BodyId>, inventory: &'a FeatureInventory) -> Self {
+        let properties = crate::record_identity::records_by_id(&inventory.properties);
+        let surface_body = crate::pmdc::type_id_string(super::SURFACE_BODY_TYPE);
+        let mut wrappers_of = HashMap::new();
+        for (key, body) in bodies {
+            if let Some(Some(property)) = properties.get(key.as_str()) {
+                if property.identity.type_id.as_str() == surface_body {
+                    cadmpeg_core::decode::insert_unique(&mut wrappers_of, body, *property);
+                }
+            }
+        }
+        let labels = crate::label::labels_by_owner(&inventory.labels);
+        Self {
+            wrappers_of,
+            labels,
+        }
+    }
+
+    fn apply(&self, geometry: &mut Topology) {
+        for body in &mut geometry.bodies {
+            if body.name.is_some() {
+                continue;
+            }
+            let Some(Some(property)) = self.wrappers_of.get(&body.id) else {
+                continue;
+            };
+            let key = (
+                property.identity.segment_token.as_str(),
+                property.identity.record_ordinal,
+            );
+            let Some(Some(label)) = self.labels.get(&key) else {
+                continue;
+            };
+            if label.name_replaced() {
+                continue;
+            }
+            body.name = label.name().map(str::to_owned);
+        }
+    }
+}
+
 pub(crate) fn name_states(
     states: &mut std::collections::BTreeMap<u32, super::history_bodies::StateRecords>,
     bodies: &HashMap<String, BodyId>,
     inventory: &FeatureInventory,
 ) {
+    if !states
+        .values()
+        .any(|state| state.geometry.bodies.iter().any(|body| body.name.is_none()))
+    {
+        return;
+    }
+    let names = BodyNames::new(bodies, inventory);
     for state in states.values_mut() {
-        name_bodies(&mut state.geometry, bodies, inventory);
+        names.apply(&mut state.geometry);
     }
 }
 
@@ -441,36 +495,10 @@ pub(crate) fn name_bodies(
     bodies: &HashMap<String, BodyId>,
     inventory: &FeatureInventory,
 ) {
-    let properties = crate::record_identity::records_by_id(&inventory.properties);
-    let surface_body = crate::pmdc::type_id_string(super::SURFACE_BODY_TYPE);
-    let mut wrappers_of = HashMap::new();
-    for (key, body) in bodies {
-        if let Some(Some(property)) = properties.get(key.as_str()) {
-            if property.identity.type_id.as_str() == surface_body {
-                cadmpeg_core::decode::insert_unique(&mut wrappers_of, body, *property);
-            }
-        }
+    if !geometry.bodies.iter().any(|body| body.name.is_none()) {
+        return;
     }
-    let labels = crate::label::labels_by_owner(&inventory.labels);
-    for body in &mut geometry.bodies {
-        if body.name.is_some() {
-            continue;
-        }
-        let Some(Some(property)) = wrappers_of.get(&body.id) else {
-            continue;
-        };
-        let key = (
-            property.identity.segment_token.as_str(),
-            property.identity.record_ordinal,
-        );
-        let Some(Some(label)) = labels.get(&key) else {
-            continue;
-        };
-        if label.name_replaced() {
-            continue;
-        }
-        body.name = label.name().map(str::to_owned);
-    }
+    BodyNames::new(bodies, inventory).apply(geometry);
 }
 
 pub(crate) fn bodies_outside_final_solid(
