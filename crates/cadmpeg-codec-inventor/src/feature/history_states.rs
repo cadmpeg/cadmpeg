@@ -415,11 +415,15 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
         previous = Some(ordinal);
         scanned.push(IndexedState {
             state_id: views[ordinal].state_id,
-            body_keys: live
-                .bodies
-                .iter()
-                .flat_map(|(&key, &count)| std::iter::repeat(key).take(count))
-                .collect(),
+            body_keys: {
+                let mut keys = Vec::new();
+                for (&key, &count) in &live.bodies {
+                    for _ in 0..count {
+                        keys.push(key);
+                    }
+                }
+                keys
+            },
         });
     });
     if bounded {
