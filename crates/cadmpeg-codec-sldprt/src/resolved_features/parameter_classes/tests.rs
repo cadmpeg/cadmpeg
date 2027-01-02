@@ -4,7 +4,8 @@ use super::super::names::{class_declarations, object_names};
 use super::super::scalars::named_scalars;
 use super::super::{COMPACT_SCALAR_HEADER, SCALAR_HEADER};
 use super::{
-    only_assignments, stated_parameters, ClassSlot, ConfigurationMap, StatedParameter, Statement,
+    dimension_kind, only_assignments, stated_parameters, ArchiveParameterClass, ClassSlot,
+    ConfigurationMap, StatedParameter, Statement,
 };
 use crate::records::FeatureInputLane;
 use crate::test_support::carchive::config_object_stream_declaring;
@@ -395,4 +396,20 @@ fn a_token_takes_the_one_declaration_every_ordered_assignment_gives_it() {
         ),
         vec![Some(0), Some(1)]
     );
+}
+
+/// `docs/formats/sldprt.md`, "Sketch objects": what the dimension classes of a sketch measure.
+#[test]
+fn a_dimension_of_a_sketch_measures_a_length_an_angle_or_a_count() {
+    use ArchiveParameterClass::{Angle, Integer, Length};
+    for (class, kind) in [
+        ("sgPntPntDist", Some(Length)),
+        ("sgSplineLengthDim", Some(Length)),
+        ("sgArcLenDim", Some(Length)),
+        ("sgOneEntAnglDim", Some(Angle)),
+        ("sgLinearPattCntDim", Some(Integer)),
+        ("sgPointHandle", None),
+    ] {
+        assert_eq!(dimension_kind(class), kind, "{class}");
+    }
 }

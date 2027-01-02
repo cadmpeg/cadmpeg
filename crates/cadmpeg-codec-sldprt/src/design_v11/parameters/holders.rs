@@ -14,12 +14,14 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use super::repeats::Shown;
 use super::{one_text, Decoded, NamedScalar};
+use crate::design_read::nodes::Node;
+use crate::design_read::relations::RowDimension;
 use crate::records::{
     ArchiveParameterClass, Feature, FeatureHistory, FeatureInputLane, FeatureInputScalarRole,
     HistoryFeatures,
 };
 use crate::resolved_features::assembly::is_supplemental_config_lane;
-use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
+use crate::resolved_features::parameter_classes::{dimension_kind, StatedParameter, Statement};
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::scalars::FeatureObjects;
 
@@ -94,6 +96,33 @@ impl<'a> Decoded<'a> {
                 entry.insert(scalars);
                 self.numbered.insert(dimension);
             }
+        }
+    }
+
+    /// Notes what the object of each dimension of a sketch stores, for the sketch of a node.
+    pub(in crate::design_v11) fn hold_sketch_dimensions(
+        &mut self,
+        nodes: &'a [Node],
+        dimensions: &'a [RowDimension],
+    ) {
+        let sketches = nodes.iter().filter_map(|node| {
+            let (sketch, _) = node.owned_sketch()?;
+            Some((sketch, node.native_ref.as_str()))
+        });
+        let sketches = cadmpeg_core::decode::unique_index(sketches);
+        for dimension in dimensions {
+            let (Some(Some(record)), Some(value)) =
+                (sketches.get(&dimension.sketch), dimension.value)
+            else {
+                continue;
+            };
+            let stored = match dimension_kind(&dimension.class) {
+                Some(ArchiveParameterClass::Length) => StatedParameter::Length(value),
+                Some(ArchiveParameterClass::Angle) => StatedParameter::Angle(value),
+                _ => continue,
+            };
+            let named = (*record, dimension.name.as_str());
+            self.sketched.entry(named).or_default().push(stored);
         }
     }
 

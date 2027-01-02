@@ -434,11 +434,14 @@ pub(super) fn project<'a>(
         bound.entry(parameter).or_insert(Some(kind));
     }
     let unsized_offsets = std::mem::take(&mut rows.unsized_offsets);
+    let differing_offsets = std::mem::take(&mut rows.differing);
     sketches.state_rows(rows);
     sketches.unnamed_spatial = spatial_rows.apply(&mut sketches.spatial);
     sketches.constraints.extend(sized.added);
     sketches.unstated_dimensions = sized.unstated;
     sketches.unstated_dimensions.extend(unsized_offsets);
+    sketches.differing_dimensions = sized.differing;
+    sketches.differing_dimensions.extend(differing_offsets);
     let loss = loss(&sketches.unprojected);
     let state_construction = sketches.outside_profile.clone();
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
@@ -671,6 +674,11 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
         .collect::<Vec<_>>();
+    let differing_dimensions = sketches
+        .differing_dimensions
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .collect::<Vec<_>>();
     let unnamed_references = sketches
         .unnamed_references
         .iter()
@@ -759,6 +767,7 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         unnamed_references,
         past_arcs,
         unstated_dimensions,
+        differing_dimensions,
         ambiguous: sketches.ambiguous.clone(),
         rest: notes,
     }
@@ -776,6 +785,7 @@ pub(super) struct SketchNotes {
     unnamed_references: Vec<String>,
     past_arcs: Vec<String>,
     unstated_dimensions: Vec<String>,
+    differing_dimensions: Vec<String>,
     ambiguous: Vec<AmbiguousText>,
     rest: Vec<LossNote>,
 }
@@ -875,11 +885,20 @@ impl SketchNotes {
         if !self.unstated_dimensions.is_empty() {
             notes.push(SldprtLossCode::DesignSketchDimensionUnstated.note(format!(
                 "{} dimensions of sketch objects have no relation in the design, or an offset that \
-                 states its distance without them: the geometry does not have the stored value, \
-                 the design does not name an operand or the parameter, the dimension measures the \
-                 size of a curve outside the sketch, or the class has no known relation: {}",
+                 states its distance without them: the design does not name an operand or the \
+                 parameter, the dimension measures the size of a curve outside the sketch, or the \
+                 class has no known relation: {}",
                 self.unstated_dimensions.len(),
                 NamedCount::of(self.unstated_dimensions),
+            )));
+        }
+        if !self.differing_dimensions.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchDimensionDiffers.note(format!(
+                "{} dimensions of sketch objects have a value that the stored geometry of the \
+                 sketch does not have; the design states the value, and the decoder assumes that \
+                 the geometry is an older solution of the sketch: {}",
+                self.differing_dimensions.len(),
+                NamedCount::of(self.differing_dimensions),
             )));
         }
         notes.extend(SldprtLossCode::DesignSketchRelationPastArcAssumed.notes_about(
@@ -1270,6 +1289,7 @@ mod tests {
             unnamed_references: Vec::new(),
             past_arcs: Vec::new(),
             unstated_dimensions: Vec::new(),
+            differing_dimensions: Vec::new(),
             ambiguous: vec![super::AmbiguousText {
                 curve: "C".to_owned(),
                 candidates: vec!["p1".to_owned(), "p2".to_owned(), "p3".to_owned()],

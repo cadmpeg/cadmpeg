@@ -883,7 +883,7 @@ impl WalkedSketch {
 }
 
 /// A dimension of a sketch.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedDimension {
     /// Where the object starts and ends.
     pub(crate) at: usize,
@@ -891,6 +891,8 @@ pub(crate) struct WalkedDimension {
     pub(crate) class: String,
     /// The name of its parameter.
     pub(crate) name: String,
+    /// The value of its parameter, in metres or in radians.
+    pub(crate) value: Option<f64>,
     /// The relation code of what the parameter measures.
     pub(crate) measure: Option<u32>,
     /// Whether the sketch applies the dimension.
@@ -3501,6 +3503,7 @@ impl<'b> Reader<'b> {
             end: self.p,
             class: class.to_owned(),
             name: name.clone(),
+            value: parameter.get("value").as_f64(),
             measure: word("measure"),
             applied: applied(parameter),
             sides: self.dimension_sides(start).filter(|_| operands.len() == 2),
