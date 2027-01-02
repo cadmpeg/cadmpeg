@@ -257,8 +257,9 @@ const WRITTEN_SECTIONS: u32 = 3;
 pub fn write(entries: &[PreambleEntry<'_>]) -> Vec<u8> {
     let banner = |head: &[u8]| {
         let mut line = head.to_vec();
-        let pad = BANNER_WIDTH.checked_sub(line.len()).unwrap_or(0);
-        line.extend(std::iter::repeat_with(|| b'*').take(pad));
+        if let Some(pad) = BANNER_WIDTH.checked_sub(line.len()) {
+            line.extend((0..pad).map(|_| b'*'));
+        }
         line
     };
     let mut out = Vec::new();
@@ -291,7 +292,9 @@ pub fn write(entries: &[PreambleEntry<'_>]) -> Vec<u8> {
 fn is_banner(line: &[u8], head: &[u8]) -> bool {
     line.len() == BANNER_WIDTH
         && line.starts_with(head)
-        && line[head.len()..].iter().all(|byte| *byte == b'*')
+        && line
+            .get(head.len()..)
+            .is_some_and(|rest| rest.iter().all(|byte| *byte == b'*'))
 }
 
 fn is_end_of_header(line: &[u8]) -> bool {

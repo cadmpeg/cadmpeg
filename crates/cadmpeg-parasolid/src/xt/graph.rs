@@ -9,7 +9,7 @@
 //!
 //! A Deltas stream keeps its sequential record owner and an empty semantic
 //! view, so its physical events stay separable from partition semantics.
-#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::indexing_slicing))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;

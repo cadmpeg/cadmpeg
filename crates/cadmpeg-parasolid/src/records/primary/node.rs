@@ -105,8 +105,10 @@ impl<'a> PrimaryRecords<'a> {
                 {
                     return None;
                 }
-                if first && slot < schema_slots.len() {
-                    schema_slots[slot] = Some(std::rc::Rc::clone(&record.definition));
+                if first {
+                    if let Some(cell) = schema_slots.get_mut(slot) {
+                        *cell = Some(std::rc::Rc::clone(&record.definition));
+                    }
                 }
                 if image.layout.get().is_none() {
                     let field_start = record

@@ -338,7 +338,7 @@ fn expand(knots: &Knots<'_>, expected: usize) -> Result<Vec<f64>, Refusal> {
         {
             return Err(Refusal::Fields);
         }
-        expanded.extend(std::iter::repeat_n(*value, multiplicity));
+        expanded.extend((0..multiplicity).map(|_| *value));
     }
     (expanded.len() == expected)
         .then_some(expanded)
@@ -361,16 +361,19 @@ type Lanes<P> = (Vec<P>, Option<Vec<f64>>);
 fn spatial_poles(vertices: &[f64], count: usize, rational: bool) -> Result<Lanes<Point3>, Refusal> {
     poles::<_, 3>(vertices, count, rational, |pole, weight| {
         Point3::new(
-            pole[0] / weight * MILLIMETRES_PER_METRE,
-            pole[1] / weight * MILLIMETRES_PER_METRE,
-            pole[2] / weight * MILLIMETRES_PER_METRE,
+            pole.first().copied().unwrap_or(0.0) / weight * MILLIMETRES_PER_METRE,
+            pole.get(1).copied().unwrap_or(0.0) / weight * MILLIMETRES_PER_METRE,
+            pole.get(2).copied().unwrap_or(0.0) / weight * MILLIMETRES_PER_METRE,
         )
     })
 }
 
 fn planar_poles(vertices: &[f64], count: usize, rational: bool) -> Result<Lanes<Point2>, Refusal> {
     poles::<_, 2>(vertices, count, rational, |pole, weight| {
-        Point2::new(pole[0] / weight, pole[1] / weight)
+        Point2::new(
+            pole.first().copied().unwrap_or(0.0) / weight,
+            pole.get(1).copied().unwrap_or(0.0) / weight,
+        )
     })
 }
 

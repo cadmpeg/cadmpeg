@@ -7,11 +7,7 @@
 
 #![cfg_attr(
     not(test),
-    deny(
-        clippy::arithmetic_side_effects,
-        clippy::disallowed_methods,
-        clippy::indexing_slicing
-    )
+    deny(clippy::arithmetic_side_effects, clippy::disallowed_methods)
 )]
 
 use cadmpeg_core::decode::View;
@@ -496,7 +492,7 @@ pub(crate) fn appended_fields(kind: u16) -> Option<Vec<u8>> {
     let stated = base::fields(BaseVersion::V13006, kind)?.len();
     let fields = base::assumed_fields(AssumedFieldLists::V30100, kind)?;
     let mut out = vec![u8::try_from(fields.len()).ok()?];
-    out.extend(std::iter::repeat_n(b'C', stated));
+    out.extend((0..stated).map(|_| b'C'));
     for field in fields.get(stated..)? {
         out.push(b'A');
         field.write(&mut out)?;

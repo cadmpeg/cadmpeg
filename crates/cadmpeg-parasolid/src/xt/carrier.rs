@@ -21,7 +21,6 @@
 //! Intersection chart preamble lengths come from the host
 //! `ChartLayout`.
 #![deny(clippy::disallowed_methods)]
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 pub mod blend;
 pub mod geometry_work;

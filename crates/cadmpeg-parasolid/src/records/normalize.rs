@@ -197,8 +197,9 @@ fn write_normalized_node(
                 out.push(byte);
             } else if kind == node_type::ATTRIB_DEF && field.name == "legal_owners" {
                 let mut padded = bytes.to_vec();
-                let pad = 14_usize.checked_sub(padded.len()).unwrap_or(0);
-                padded.extend(std::iter::repeat_with(|| 0_u8).take(pad));
+                if let Some(pad) = 14_usize.checked_sub(padded.len()) {
+                    padded.extend((0..pad).map(|_| 0_u8));
+                }
                 out.extend_from_slice(padded.get(..14).unwrap_or(&padded));
             } else {
                 out.extend_from_slice(bytes);
@@ -692,7 +693,9 @@ fn compress_knots(knots: &[f64], expected_len: usize) -> Option<(Vec<f64>, Vec<u
     if knots.len() != expected_len || knots.is_empty() {
         return None;
     }
-    if knots.iter().any(|knot| !knot.is_finite()) || knots.windows(2).any(|at| at[1] < at[0]) {
+    if knots.iter().any(|knot| !knot.is_finite())
+        || knots.windows(2).any(|at| matches!(at, [a, b] if b < a))
+    {
         return None;
     }
     let (distinct, runs) = knot_runs(knots);

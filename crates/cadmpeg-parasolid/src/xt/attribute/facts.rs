@@ -726,7 +726,7 @@ fn instance_facts(
     let mut facts = Vec::new();
     for record in instances {
         let class_index = class_by_xmt.get(&record.definition_xmt).copied();
-        let class = class_index.map(|index| &classes[index]);
+        let class = class_index.and_then(|index| classes.get(index));
         if class.is_none() {
             unresolved.push(AttributeUnresolved::ClassUnresolved {
                 instance_offset: record.offset,
