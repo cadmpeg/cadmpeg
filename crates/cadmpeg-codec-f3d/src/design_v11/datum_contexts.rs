@@ -16,8 +16,8 @@ use cadmpeg_ir::design::walk::{VisitMut, WalkMut};
 use super::body::Source;
 use super::extrude::profile_place::{picked_record, state_split};
 use super::read::DatumReach;
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::text::NamedCount;
 
 /// State the component of each datum that `operation` picks in another
 /// component than its own, and of the Sketch curves that split a body or faces.
@@ -45,7 +45,7 @@ pub(super) fn state(
         let datums = unplaced
             .iter()
             .map(FeatureId::as_str)
-            .collect::<NamedRecords>();
+            .collect::<NamedCount>();
         source.assume(
             F3dLossCode::FeatureOccurrencePathUnresolved,
             format_args!("it picks {datums} in another component, and no single occurrence path places that component and the component of the feature; the picks state no place of these datums"),

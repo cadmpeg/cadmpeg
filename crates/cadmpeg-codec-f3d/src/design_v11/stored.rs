@@ -13,8 +13,8 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use super::body::Source;
 use super::read;
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::records::feature::base_feature::{
     DesignBaseFeatureConstruction, DesignMovedBody,
 };
@@ -299,7 +299,7 @@ pub(super) fn left_out(source: &mut Source<'_>, losses: &mut Vec<LossNote>) {
             .iter()
             .filter(|other| other.reason == reason)
             .map(|other| other.record_index.to_string())
-            .collect::<NamedRecords>();
+            .collect::<NamedCount>();
         if !records.is_empty() {
             losses.push(source.assumption(
                 F3dLossCode::FeatureDerivedBaseGroupAssumed,

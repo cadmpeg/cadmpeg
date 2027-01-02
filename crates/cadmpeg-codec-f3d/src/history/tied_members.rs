@@ -599,7 +599,7 @@ pub(crate) fn complete_by_members(
                     .lost
                     .iter()
                     .map(ToString::to_string)
-                    .collect::<crate::loss::named_records::NamedRecords>();
+                    .collect::<cadmpeg_core::text::NamedCount>();
                 losses.push(
                     crate::loss::F3dLossCode::FeatureSelectionReferenceLost
                         .note(format!(
