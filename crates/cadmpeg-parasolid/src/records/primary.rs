@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The node sequence of a partition or plain stream.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use super::{
     base, node_type, positive, read_definition, AssumedFieldLists, AssumedSchema, BaseVersion,

@@ -286,7 +286,8 @@ fn outer_region(
         .iter()
         .map(|half_edge| evidence.model_curve(half_edge.curve_id))
         .collect::<Option<_>>()?;
-    let mut edges = Vec::with_capacity(polygon.len());
+    let mut edges = Vec::new();
+    edges.try_reserve_exact(polygon.len()).ok()?;
     let mut arcs = Vec::new();
     for (index, curve) in edge_curves.iter().enumerate() {
         let geometry = evidence.source_carriers.curve_geometry(curve);
@@ -474,7 +475,10 @@ pub(super) fn planar_regions<'a>(
             cadmpeg_ir::eval::analytic_surface_parameters(surface, Point3::from(point))?.get();
         Some([value.u, value.v])
     };
-    let mut polygons = Vec::with_capacity(loops.len());
+    let mut polygons = Vec::new();
+    if polygons.try_reserve_exact(loops.len()).is_err() {
+        return Ok(None);
+    }
     for lp in loops {
         let mut polygon: Vec<[f64; 2]> = Vec::new();
         for edge in lp.half_edges() {
@@ -687,7 +691,14 @@ pub(super) fn group_polygons(
     }
     let outer_sign = outer_area.signum();
     let count = polygons.len();
-    let mut contains = vec![vec![false; polygons.len()]; polygons.len()];
+    let mut contains = Vec::new();
+    contains.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        let mut row = Vec::new();
+        row.try_reserve_exact(count).ok()?;
+        row.extend((0..count).map(|_| false));
+        contains.push(row);
+    }
     let mut has_containment = false;
     let extents: Vec<_> = polygons
         .iter()
@@ -821,7 +832,14 @@ fn partition_circle_regions<'a>(
     if count < 2 {
         return None;
     }
-    let mut contains = vec![vec![false; circles.len()]; circles.len()];
+    let mut contains = Vec::new();
+    contains.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        let mut row = Vec::new();
+        row.try_reserve_exact(count).ok()?;
+        row.extend((0..count).map(|_| false));
+        contains.push(row);
+    }
     for i in 0..count {
         let (ci, ri) = circles[i].1;
         if ci.iter().any(|v| !v.is_finite()) || !ri.is_finite() || ri <= 0.0 {

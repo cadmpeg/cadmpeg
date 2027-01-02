@@ -335,7 +335,12 @@ impl<'a> DecodeContext<'a> {
             self.budget
                 .retained_allocation_failed(u64_from_index(count), operation)
         })?;
-        values.resize(count, value);
+        if let Some(rest) = count.checked_sub(1) {
+            for _ in 0..rest {
+                values.push(value.clone());
+            }
+            values.push(value);
+        }
         Ok(values)
     }
 
@@ -445,11 +450,38 @@ impl<'a> DecodeContext<'a> {
         })
     }
 
+    /// When the session ceiling still has room, a single oversized request
+    /// above `per_expand_allowance` remains `LimitScope::Part` so `run_part`
+    /// can isolate a corrupt entry declaration. Once the session ceiling is
+    /// exhausted (or starved to zero), any non-zero expansion must surface as
+    /// `LimitScope::Session` even when `per_expand_allowance` is also zero.
+    fn admit_session_remaining(
+        &self,
+        amount: u64,
+        operation: &'static str,
+    ) -> Result<(), CodecError> {
+        if amount > 0
+            && self
+                .decompression_allowance()
+                .checked_sub(self.budget.decompressed_used())
+                .is_none_or(|remaining| remaining == 0)
+        {
+            return Err(self.fuse(
+                ResourceFailure::BudgetExceeded,
+                ExpansionAllowance::Total,
+                amount,
+                operation,
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn admit_expand(&self, spec: ExpandSpec) -> Result<(), CodecError> {
         if let Some(limit) = self.budget.fused() {
             return Err(CodecError::ResourceLimit(limit));
         }
         if let ExpandSpec::Exact(size) = spec {
+            self.admit_session_remaining(size, "begin_expand")?;
             let per_expand = self.per_expand_allowance();
             if size > per_expand {
                 return Err(self.fuse(
@@ -634,6 +666,7 @@ impl<'a> ExpandWriter<'_, 'a> {
             }
             _ => {}
         }
+        self.ctx.admit_session_remaining(len, "expand_write")?;
         let per_expand = self.ctx.per_expand_allowance();
         if new_written > per_expand {
             return Err(self.ctx.fuse(

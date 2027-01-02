@@ -10,9 +10,9 @@ use super::copies::{vector, Refusal};
 use super::{bool_value, single_link, single_parsed_value};
 use crate::enumeration::Enumeration;
 use crate::native::frame::FiniteFrame;
-use crate::native::{parse_finite, property, ObjectRecord, ProductNodeRecord, PropertyRecord};
-
-pub(crate) const EPS_FULL_TURN_DEGREES: f64 = 1.0e-9;
+use crate::native::{
+    parse_finite, property, ObjectRecord, ProductNodeRecord, PropertyRecord, FULL_TURN_RAD,
+};
 
 const ORTHO: &str = "ortho";
 const POLAR: &str = "polar";
@@ -91,7 +91,7 @@ fn is_bound(owned: &[&PropertyRecord], path: &str) -> bool {
 }
 
 fn is_turn(degrees: f64) -> bool {
-    cadmpeg_ir::scalar::is_full_turn(degrees.to_radians(), EPS_FULL_TURN_DEGREES.to_radians())
+    cadmpeg_ir::scalar::is_full_turn(degrees.to_radians(), FULL_TURN_RAD)
 }
 
 pub(crate) fn is_full_turn(degrees: f64) -> bool {
@@ -252,7 +252,7 @@ where
             .ok_or("PathObject Placement is not stated")?
             .transform(),
         None if crate::native::support_property(|name| property(target_props, name))
-            .is_some_and(|chosen| crate::native::has_link(chosen.property)) =>
+            .is_some_and(|chosen| crate::native::names_support(&chosen)) =>
         {
             return Err("PathObject has no stored Placement".into());
         }
@@ -305,11 +305,9 @@ fn single_sketch_line(
         return Err("PathObject Geometry is not a Part::PropertyGeometryList".into());
     }
     let xml = ctx.parse_xml(geometry.xml.text(), "FreeCAD XML tree")?;
-    let mut containers = xml
-        .tree()
-        .root_element()
-        .children()
-        .filter(|node| node.is_element() && node.has_tag_name("GeometryList"));
+    let mut containers = xml.tree().root_element().children().filter(|node| {
+        node.is_element() && node.has_tag_name(crate::property_type::GEOMETRY_LIST_TAG)
+    });
     let Some(container) = containers.next() else {
         return Err("PathObject Geometry has no GeometryList".into());
     };
@@ -317,7 +315,7 @@ fn single_sketch_line(
         || xml
             .tree()
             .descendants()
-            .filter(|node| node.has_tag_name("GeometryList"))
+            .filter(|node| node.has_tag_name(crate::property_type::GEOMETRY_LIST_TAG))
             .count()
             != 1
     {

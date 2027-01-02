@@ -2,6 +2,7 @@
 //! Complete surface allocations and their distinct source record ownership.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::payload_content::{FeaturePayloadBlock, FeaturePayloadContent};
 use super::surface_branches::FeatureSurfaceConstructionBranch;
@@ -255,7 +256,7 @@ pub(in crate::native) fn feature_surface_construction_payloads(
         {
             continue;
         }
-        let mut branch_ids = Vec::with_capacity(owned_branches.len());
+        let mut branch_ids = Vec::new();
         for branch in owned_branches {
             branch_ids.push(branch.id.clone());
             if push_branch_source_rows(branch, &mut source_rows).is_none() {

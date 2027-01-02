@@ -17728,7 +17728,7 @@ name = "component_profile_source_placements"
 kind = "byte"
 section = "2"
 anchor = "Exactly one of these placements holds a complete source record"
-size = 85
+size = 89
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs"
 
@@ -17789,6 +17789,13 @@ offset = 81
 type = "u32"
 source = "spec"
 anchor = "the source record starts at prefix +69 or at prefix +81"
+
+[[record.field]]
+name = "versioned_source"
+offset = 85
+type = "u32"
+source = "spec"
+anchor = "a u32 version word at prefix +81 and a complete source record at prefix +85"
 
 [[record]]
 name = "sweep_reference_blob_prefix"
@@ -20293,6 +20300,50 @@ source = "spec"
 anchor = "a frame flag at +28 (+29 at 19000)"
 
 [[record]]
+name = "reference_dimension_prefix_narrow"
+kind = "byte"
+section = "Dimension display objects"
+anchor = "29-byte prefix (30 bytes"
+size = 27
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/refdim.rs"
+
+[[record.field]]
+name = "kind"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 `2` at +0"
+
+[[record.field]]
+name = "first"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "two native u32 words at +4 and +8"
+
+[[record.field]]
+name = "second"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "two native u32 words at +4 and +8"
+
+[[record.field]]
+name = "zeros"
+offset = 12
+type = "bytes[14]"
+source = "spec"
+anchor = "fourteen zero bytes stand at +12"
+
+[[record.field]]
+name = "frame_flag"
+offset = 26
+type = "u8"
+source = "spec"
+anchor = "the frame flag stands at +26"
+
+[[record]]
 name = "reference_dimension_prefix_extra_zero"
 kind = "byte"
 section = "Dimension display objects"
@@ -22530,6 +22581,44 @@ offset = 0
 type = "bytes[58]"
 source = "spec"
 anchor = "is followed by 58 zero bytes in place of its 62-byte tail"
+
+[[record]]
+name = "variable_fillet_lists_lead"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "Then come seven bytes"
+size = 7
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/variable_fillet.rs"
+note = "The bytes between the dimension lists of a variable fillet and its edge lists."
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "seven bytes (a zero byte, a flag byte that is `0` or `1`"
+
+[[record.field]]
+name = "flag"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "a flag byte that is `0` or `1`"
+
+[[record.field]]
+name = "word"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 that is `0` or `1`, and a zero byte"
+
+[[record.field]]
+name = "close"
+offset = 6
+type = "u8"
+source = "spec"
+anchor = "a little-endian u32 that is `0` or `1`, and a zero byte"
 
 [[record]]
 name = "fillet_end_block_before_10000"

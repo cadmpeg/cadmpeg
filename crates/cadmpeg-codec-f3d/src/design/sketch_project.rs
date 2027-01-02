@@ -1147,9 +1147,9 @@ pub(crate) fn project_spatial_sketch_constraints(
                     };
                     let midpoint = match &curve.geometry {
                         SpatialSketchGeometry::Line { start, end } => Point3::new(
-                            (start.x + end.x) * 0.5,
-                            (start.y + end.y) * 0.5,
-                            (start.z + end.z) * 0.5,
+                            f64::midpoint(start.x, end.x),
+                            f64::midpoint(start.y, end.y),
+                            f64::midpoint(start.z, end.z),
                         ),
                         SpatialSketchGeometry::Arc {
                             start_angle,
@@ -1157,7 +1157,7 @@ pub(crate) fn project_spatial_sketch_constraints(
                             ..
                         } => curve
                             .geometry
-                            .conic_point(0.5 * (start_angle.get() + end_angle.get()))?,
+                            .conic_point(f64::midpoint(start_angle.get(), end_angle.get()))?,
                         _ => return None,
                     };
                     if !spatial_points_close(position.get(), midpoint, linear_tolerance) {

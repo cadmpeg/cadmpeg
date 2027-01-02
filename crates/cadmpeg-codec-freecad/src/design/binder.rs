@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -99,7 +98,6 @@ pub(crate) struct ReadBinder {
 }
 
 pub(super) fn read(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
@@ -123,40 +121,38 @@ pub(super) fn read(
             subelements,
         });
     }
-    let flag = |name: &str, absent: bool| super::bool_selector(ctx, properties, name, absent);
+    let flag = |name: &str, absent: bool| super::bool_selector(properties, name, absent);
     let form = if kind == "PartDesign::ShapeBinder" {
         ReadBinderForm::Shape {
-            trace_support: required!(flag("TraceSupport", false)?),
+            trace_support: required!(flag("TraceSupport", false)),
         }
     } else {
         let shapes = sources.iter().map(|source| source.subelements.len().max(1));
-        let read = read_sub_shape(ctx, properties, links, shapes.sum(), grouped)?;
+        let read = read_sub_shape(properties, links, shapes.sum(), grouped)?;
         ReadBinderForm::SubShape(Box::new(required!(read)))
     };
     Ok(Some(ReadBinder { sources, form }))
 }
 
 fn read_sub_shape(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
     shapes: usize,
     grouped: bool,
 ) -> Result<Option<ReadSubShape>, CodecError> {
-    let flag = |name: &str, absent: bool| super::bool_selector(ctx, properties, name, absent);
-    let relative = required!(flag("Relative", true)?);
+    let flag = |name: &str, absent: bool| super::bool_selector(properties, name, absent);
+    let relative = required!(flag("Relative", true));
     let selector = |name: &str| super::enumeration_selector(properties, name, 0);
     let distance = required!(super::finite_float_selector(
-        ctx,
         properties,
         "Offset",
         "App::PropertyFloat",
         FiniteReal::ZERO,
-    )?);
+    ));
     let join = required!(selector("OffsetJoinType"));
-    let fill = required!(flag("OffsetFill", false)?);
-    let open_result = required!(flag("OffsetOpenResult", false)?);
-    let intersection = required!(flag("OffsetIntersection", false)?);
+    let fill = required!(flag("OffsetFill", false));
+    let open_result = required!(flag("OffsetOpenResult", false));
+    let intersection = required!(flag("OffsetIntersection", false));
     if distance.get() != 0.0 && (join > 2 || NonZeroLength::from_assigned_real(distance).is_none())
     {
         return Ok(None);
@@ -220,12 +216,12 @@ fn read_sub_shape(
             2 => ReadCopyOnChange::Mutated,
             _ => return Ok(None),
         },
-        claim_children: required!(flag("ClaimChildren", false)?),
-        partial_load: required!(flag("PartialLoad", false)?),
+        claim_children: required!(flag("ClaimChildren", false)),
+        partial_load: required!(flag("PartialLoad", false)),
         result: ReadBinderResult {
-            fuse: required!(flag("Fuse", false)?),
-            make_face: required!(flag("MakeFace", true)?),
-            refine: required!(flag("Refine", true)?),
+            fuse: required!(flag("Fuse", false)),
+            make_face: required!(flag("MakeFace", true)),
+            refine: required!(flag("Refine", true)),
         },
         offset,
         context,

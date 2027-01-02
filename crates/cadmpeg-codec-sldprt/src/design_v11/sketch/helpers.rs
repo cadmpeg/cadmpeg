@@ -5,6 +5,8 @@
 //! record of the same sketch, and lines the decoder builds for a relation
 //! where a line record of the sketch runs between the same points.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -152,7 +154,7 @@ pub(super) fn built_lines(
         let Some(moved) = moved else {
             continue;
         };
-        let mut relations = Vec::with_capacity(naming.len());
+        let mut relations = Vec::new();
         for (at, relation) in naming.into_iter().zip(moved) {
             constraints[at].relation = relation;
             index.refresh(at, &constraints[at].relation);
@@ -904,6 +906,7 @@ mod tests {
                 b: Operand::Entity(entity_id(b)),
                 along: None,
                 doubled: None,
+                sides: None,
                 value: Dimension::Literal(Length::new(100.0).unwrap()),
             },
             ..bare("distance", &[])

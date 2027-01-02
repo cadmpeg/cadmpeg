@@ -8,6 +8,8 @@
 //! entire object set and space map(s) validate are accounted for.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -115,8 +117,8 @@ fn load_cluster<'a>(
     let Some((stream_id, bytes)) = member.read_unaccounted(ctx, name)? else {
         return Ok(None);
     };
-    let mut map_ids = Vec::with_capacity(cids.len());
-    let mut maps = Vec::with_capacity(cids.len());
+    let mut map_ids = Vec::new();
+    let mut maps = Vec::new();
     for &cid in cids {
         let Some(path) = space_map_stream(cid) else {
             return Ok(None);
@@ -168,7 +170,7 @@ fn parse_metadata(cluster: &Cluster<'_>, types: &TypeTable) -> Option<AttrSchema
                 if end != object.bytes.len() {
                     return None;
                 }
-                let mut entries = Vec::with_capacity(count);
+                let mut entries = Vec::new();
                 for i in 0..count {
                     let at = start.checked_add(i.checked_mul(20)?)?;
                     let guid: [u8; 16] =
@@ -193,7 +195,7 @@ fn parse_metadata(cluster: &Cluster<'_>, types: &TypeTable) -> Option<AttrSchema
                 if end != object.bytes.len() {
                     return None;
                 }
-                let mut tags = Vec::with_capacity(field_count);
+                let mut tags = Vec::new();
                 for i in 0..field_count {
                     let at = start.checked_add(i.checked_mul(5)?)?;
                     tags.push(*object.bytes.get(at)?);
@@ -229,7 +231,7 @@ fn validate_attr_values<'a>(payload: &'a [u8], tags: &[u8]) -> Option<Vec<Option
     if payload.len() < table_len {
         return None;
     }
-    let mut offs = Vec::with_capacity(field_count);
+    let mut offs = Vec::new();
     let mut prev = None;
     for i in 0..field_count {
         let off = usize::from(View::u16_le_at(payload, i.checked_mul(2)?)?);
@@ -244,7 +246,7 @@ fn validate_attr_values<'a>(payload: &'a [u8], tags: &[u8]) -> Option<Vec<Option
         }
         offs.push(off);
     }
-    let mut fields = Vec::with_capacity(field_count);
+    let mut fields = Vec::new();
     for (i, &off) in offs.iter().enumerate() {
         if off == 0 {
             fields.push(None);
@@ -257,7 +259,7 @@ fn validate_attr_values<'a>(payload: &'a [u8], tags: &[u8]) -> Option<Vec<Option
             .min()
             .unwrap_or(payload.len());
         let seg = payload.get(off..end)?;
-        match tags[i] {
+        match tags.get(i).copied()? {
             TAG_U32 | TAG_FLAGS if seg.len() != 4 => return None,
             TAG_ASCII if seg.last() != Some(&0) => return None,
             TAG_UTF16 if seg.len() < 2 || (seg.len() & 1 != 0) || !seg.ends_with(&[0, 0]) => {
@@ -329,22 +331,24 @@ fn read_f64_array<const N: usize>(seg: &[u8]) -> Option<[f64; N]> {
 }
 
 fn parse_part_phy_props(fields: &[Option<&[u8]>]) -> Option<PartPhyProps> {
-    if fields.len() != 13 {
+    let [vol, cov, area, tensor, principal, axes, acc0, rog, computed, density, mass, com, acc1] =
+        fields
+    else {
         return None;
-    }
-    let [vol] = read_f64_array::<1>(fields[0]?)?;
-    let _cov = read_f64_array::<3>(fields[1]?)?;
-    let _area = read_f64_array::<1>(fields[2]?)?;
-    let _tensor = read_f64_array::<9>(fields[3]?)?;
-    let _principal = read_f64_array::<3>(fields[4]?)?;
-    let _axes = read_f64_array::<9>(fields[5]?)?;
-    let _acc0 = read_f64_array::<1>(fields[6]?)?;
-    let _rog = read_f64_array::<3>(fields[7]?)?;
-    let computed = View::u32_le_at(fields[8]?, 0)?;
-    let [density] = read_f64_array::<1>(fields[9]?)?;
-    let [mass] = read_f64_array::<1>(fields[10]?)?;
-    let com = read_f64_array::<3>(fields[11]?)?;
-    let _acc1 = read_f64_array::<1>(fields[12]?)?;
+    };
+    let [vol] = read_f64_array::<1>((*vol)?)?;
+    read_f64_array::<3>((*cov)?)?;
+    read_f64_array::<1>((*area)?)?;
+    read_f64_array::<9>((*tensor)?)?;
+    read_f64_array::<3>((*principal)?)?;
+    read_f64_array::<9>((*axes)?)?;
+    read_f64_array::<1>((*acc0)?)?;
+    read_f64_array::<3>((*rog)?)?;
+    let computed = View::u32_le_at((*computed)?, 0)?;
+    let [density] = read_f64_array::<1>((*density)?)?;
+    let [mass] = read_f64_array::<1>((*mass)?)?;
+    let com = read_f64_array::<3>((*com)?)?;
+    read_f64_array::<1>((*acc1)?)?;
     if computed != 1 || vol <= 0.0 || density <= 0.0 || mass <= 0.0 {
         return None;
     }
@@ -365,11 +369,18 @@ fn is_unset_asm_phys(fields: &[Option<&[u8]>]) -> bool {
     }
     let zeros_f64 = |idx: usize, count: usize| {
         count.checked_mul(8).is_some_and(|needed| {
-            fields[idx].is_some_and(|seg| seg.len() == needed && seg.iter().all(|&b| b == 0))
+            fields
+                .get(idx)
+                .copied()
+                .flatten()
+                .is_some_and(|seg| seg.len() == needed && seg.iter().all(|&b| b == 0))
         })
     };
     let is_axis = |idx: usize, expected: [f64; 3]| {
-        fields[idx]
+        fields
+            .get(idx)
+            .copied()
+            .flatten()
             .and_then(read_f64_array::<3>)
             .is_some_and(|v| v == expected)
     };
@@ -385,8 +396,16 @@ fn is_unset_asm_phys(fields: &[Option<&[u8]>]) -> bool {
         && zeros_f64(9, 3)
         && zeros_f64(10, 3)
         && zeros_f64(11, 1)
-        && fields[12].is_some_and(|seg| seg == [0, 0])
-        && fields[13].is_some_and(|seg| seg.iter().all(|&b| b == 0))
+        && fields
+            .get(12)
+            .copied()
+            .flatten()
+            .is_some_and(|seg| seg == [0, 0])
+        && fields
+            .get(13)
+            .copied()
+            .flatten()
+            .is_some_and(|seg| seg.iter().all(|&b| b == 0))
 }
 
 fn parse_attr_header(bytes: &[u8]) -> Option<(u32, u16, &[u8])> {

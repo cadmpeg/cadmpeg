@@ -2,6 +2,8 @@
 //! Scene units of the `Document Data` stream (`ironcad.md` §4).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::bytes::take_at;
@@ -193,7 +195,7 @@ fn legacy_entries(payload: &[u8]) -> Option<(u32, Vec<Entry>)> {
         return None;
     }
     let mut at = LEGACY_HEADER_LEN;
-    let mut entries = Vec::with_capacity(LEGACY_ENTRY_COUNT);
+    let mut entries = Vec::new();
     for _ in 0..LEGACY_ENTRY_COUNT {
         let scale =
             View::f64_le_at(payload, at).filter(|scale| scale.is_finite() && *scale > 0.0)?;

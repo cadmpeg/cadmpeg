@@ -2,6 +2,8 @@
 //! Bounded section, metadata, table, block, and entity scanner for `AutoCAD` `.dxf`.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -985,18 +987,24 @@ fn handle_section_pair(
                         }
                     }
                     10 => {
-                        if let Some(v) = value.parse_f64() {
-                            block.base_point[0] = v;
+                        if let (Some(v), Some(slot)) =
+                            (value.parse_f64(), block.base_point.first_mut())
+                        {
+                            *slot = v;
                         }
                     }
                     20 => {
-                        if let Some(v) = value.parse_f64() {
-                            block.base_point[1] = v;
+                        if let (Some(v), Some(slot)) =
+                            (value.parse_f64(), block.base_point.get_mut(1))
+                        {
+                            *slot = v;
                         }
                     }
                     30 => {
-                        if let Some(v) = value.parse_f64() {
-                            block.base_point[2] = v;
+                        if let (Some(v), Some(slot)) =
+                            (value.parse_f64(), block.base_point.get_mut(2))
+                        {
+                            *slot = v;
                         }
                     }
                     70 => {
@@ -1232,12 +1240,36 @@ fn apply_header_var(
         ("$HANDSEED", 5) => {
             header.handseed = value.as_trimmed_str().map(str::to_owned);
         }
-        ("$EXTMIN", 10) => set_coord(&mut header.extmin[0], value, bad_meta_noted),
-        ("$EXTMIN", 20) => set_coord(&mut header.extmin[1], value, bad_meta_noted),
-        ("$EXTMIN", 30) => set_coord(&mut header.extmin[2], value, bad_meta_noted),
-        ("$EXTMAX", 10) => set_coord(&mut header.extmax[0], value, bad_meta_noted),
-        ("$EXTMAX", 20) => set_coord(&mut header.extmax[1], value, bad_meta_noted),
-        ("$EXTMAX", 30) => set_coord(&mut header.extmax[2], value, bad_meta_noted),
+        ("$EXTMIN", 10) => {
+            if let Some(slot) = header.extmin.first_mut() {
+                set_coord(slot, value, bad_meta_noted);
+            }
+        }
+        ("$EXTMIN", 20) => {
+            if let Some(slot) = header.extmin.get_mut(1) {
+                set_coord(slot, value, bad_meta_noted);
+            }
+        }
+        ("$EXTMIN", 30) => {
+            if let Some(slot) = header.extmin.get_mut(2) {
+                set_coord(slot, value, bad_meta_noted);
+            }
+        }
+        ("$EXTMAX", 10) => {
+            if let Some(slot) = header.extmax.first_mut() {
+                set_coord(slot, value, bad_meta_noted);
+            }
+        }
+        ("$EXTMAX", 20) => {
+            if let Some(slot) = header.extmax.get_mut(1) {
+                set_coord(slot, value, bad_meta_noted);
+            }
+        }
+        ("$EXTMAX", 30) => {
+            if let Some(slot) = header.extmax.get_mut(2) {
+                set_coord(slot, value, bad_meta_noted);
+            }
+        }
         _ => {}
     }
 }

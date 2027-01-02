@@ -201,6 +201,9 @@ jobs:
           # Verify Cargo.toml excludes and check non-excluded sources do not
           # reference excluded paths.
           python3 scripts/check-crate-package.py
+          # Advisory audit of multi-part codecs using container/expand/give_up_part
+          # APIs without DecodeContext::run_part (exits 0 until migration completes).
+          python3 scripts/check-part-isolation.py
           CHECKS
           if [ "$PROSE_ONLY" = true ]; then
             launch <<'CHECKS'

@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Plasticity `.plasticity` chunked binary container framing.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::collections::BTreeMap;
 
@@ -17,7 +24,6 @@ use crate::loss::PlasticityLossCode;
 pub(crate) const MAGIC: &[u8; 10] = b"plasticity";
 pub(crate) const HEADER_LEN: usize = 18;
 pub(crate) const CHUNK_HEADER_LEN: usize = 8;
-const FIRST_CHUNK_END: usize = HEADER_LEN + CHUNK_HEADER_LEN;
 const FIRST_TAG_START: usize = HEADER_LEN + 4;
 const FIRST_TAG_END: usize = HEADER_LEN + 8;
 pub(crate) const KNOWN_CONTAINER_VERSION: u32 = 1;
@@ -27,7 +33,6 @@ pub(crate) const TAG_BIN: &[u8; 4] = b"BIN\0";
 pub(crate) const TAG_THMB: &[u8; 4] = b"THMB";
 
 use cadmpeg_ir::assets::PNG_MAGIC;
-const PNG_IHDR_MIN_LEN: usize = 24;
 // resource-cap: MAX_CHUNKS = 1
 const MAX_CHUNKS: usize = 1024;
 
@@ -70,7 +75,7 @@ pub(crate) struct OpenedContainer {
 /// Detects Plasticity container prefixes without decoding payloads.
 pub(crate) fn detect(prefix: View<'_>) -> Confidence {
     let bytes = prefix.window();
-    if bytes.len() < MAGIC.len() || &bytes[..MAGIC.len()] != MAGIC {
+    if bytes.get(..MAGIC.len()) != Some(MAGIC.as_slice()) {
         return Confidence::No;
     }
     if bytes.len() < HEADER_LEN {
@@ -90,8 +95,7 @@ pub(crate) fn detect(prefix: View<'_>) -> Confidence {
     if version != KNOWN_CONTAINER_VERSION {
         return Confidence::Medium;
     }
-    if bytes.len() >= FIRST_CHUNK_END {
-        let first_tag = &bytes[FIRST_TAG_START..FIRST_TAG_END];
+    if let Some(first_tag) = bytes.get(FIRST_TAG_START..FIRST_TAG_END) {
         if first_tag == TAG_JSON {
             return Confidence::High;
         }
@@ -106,7 +110,7 @@ pub(crate) fn detect(prefix: View<'_>) -> Confidence {
 /// Parses the container header and chunk directory without copying payloads.
 pub(crate) fn open(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<OpenedContainer, CodecError> {
     let bytes = root.window();
-    if bytes.len() < HEADER_LEN || &bytes[..MAGIC.len()] != MAGIC {
+    if bytes.len() < HEADER_LEN || bytes.get(..MAGIC.len()) != Some(MAGIC.as_slice()) {
         return Err(CodecError::WrongFormat(
             "input does not start with the plasticity container header".to_owned(),
         ));
@@ -169,7 +173,16 @@ pub(crate) fn open(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<OpenedCont
             );
             break;
         };
-        let tag = [hdr[4], hdr[5], hdr[6], hdr[7]];
+        let Some(tag_slice) = hdr.get(4..8) else {
+            losses.push(
+                PlasticityLossCode::ContainerNoncanonical
+                    .note(format!("truncated chunk tag at offset {offset}")),
+            );
+            break;
+        };
+        let Ok(tag) = <[u8; 4]>::try_from(tag_slice) else {
+            break;
+        };
         let Ok(payload_len) = usize::try_from(payload_len_u32) else {
             losses.push(PlasticityLossCode::ContainerNoncanonical.note(format!(
                 "chunk length {payload_len_u32} at offset {offset} does not fit usize"
@@ -263,8 +276,7 @@ pub(crate) fn chunk_bytes(root: View<'_>, chunk: ChunkRef) -> Option<&[u8]> {
 
 pub(crate) fn inspect_thumbnail(bytes: &[u8]) -> ThumbnailInfo {
     let is_png = bytes.starts_with(&PNG_MAGIC);
-    let (width, height) = if is_png && bytes.len() >= PNG_IHDR_MIN_LEN && &bytes[12..16] == b"IHDR"
-    {
+    let (width, height) = if is_png && bytes.get(12..16) == Some(b"IHDR") {
         (View::u32_be_at(bytes, 16), View::u32_be_at(bytes, 20))
     } else {
         (None, None)
@@ -278,18 +290,19 @@ pub(crate) fn inspect_thumbnail(bytes: &[u8]) -> ThumbnailInfo {
 }
 
 pub(crate) fn display_tag(tag: [u8; 4]) -> String {
+    let [t0, t1, t2, t3] = tag;
     let trimmed = tag
         .iter()
         .copied()
         .take_while(|b| *b != 0)
         .collect::<Vec<_>>();
     if trimmed.is_empty() {
-        return format!("{:02x}{:02x}{:02x}{:02x}", tag[0], tag[1], tag[2], tag[3]);
+        return format!("{t0:02x}{t1:02x}{t2:02x}{t3:02x}");
     }
     if trimmed.iter().all(|b| b.is_ascii_graphic() || *b == b' ') {
         String::from_utf8_lossy(&trimmed).into_owned()
     } else {
-        format!("{:02x}{:02x}{:02x}{:02x}", tag[0], tag[1], tag[2], tag[3])
+        format!("{t0:02x}{t1:02x}{t2:02x}{t3:02x}")
     }
 }
 

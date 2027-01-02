@@ -46,6 +46,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
 };
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegionGroup;
 
+mod bounded_end;
 pub(crate) mod component_turn;
 mod feet;
 mod floors;
@@ -85,6 +86,8 @@ enum Source {
     Mouths,
     /// The loops in which drafted walls meet the body in the start plane.
     Feet,
+    /// The end face of a Join, which the body can bound.
+    BoundedEnd,
     /// The floor of a Cut, which can leave the body at a side.
     Floors {
         is_turned: bool,
@@ -188,6 +191,10 @@ pub(crate) fn read(
             let is_turned = selection.is_turned;
             Some((shown, Source::Floors { is_turned }))
         });
+        let shown = shown.or_else(|| {
+            let shown = inputs.bounded_end(selection, extrusion, step)?;
+            Some((shown, Source::BoundedEnd))
+        });
         let read = shown.and_then(|(shown, source)| {
             Some(CapProfile {
                 scope_id: extrusion.scope.id.clone(),
@@ -258,6 +265,9 @@ impl CapProfile {
             }
             Source::Feet => {
                 "the loops in which its drafted walls meet the body in the plane that it starts in are read as its profile".to_owned()
+            }
+            Source::BoundedEnd => {
+                "the end face that it makes is read as its profile, which can reach farther into the body where the body bounds this face".to_owned()
             }
             Source::Floors { is_turned } => {
                 let turned = if *is_turned {
@@ -378,10 +388,18 @@ impl Inputs<'_> {
         let normal = selection.normal.unit()?;
         let after = HistoricalTopologyIndex::new(&step.after);
         let before = HistoricalTopologyIndex::new(&step.before);
-        let shown = ends
-            .iter()
-            .map(|end| self.shown_at(end, (step, &after, &before), normal, selection))
-            .collect::<Vec<_>>();
+        let show = |end: &End| self.shown_at(end, (step, &after, &before), normal, selection);
+        let mut shown = ends.iter().map(show).collect::<Vec<_>>();
+        if travel.operation == DesignExtrudeOperation::Cut && shown.iter().all(Vec::is_empty) {
+            // A Cut that starts in the body makes a face in its start plane.
+            let mut at_start = show(&End {
+                outward: ahead,
+                beyond: -ahead,
+                from_profile: start,
+            });
+            at_start.retain(|shown| self.is_whole_cut(shown, step, [end, start]));
+            shown.push(at_start);
+        }
         if travel.operation == DesignExtrudeOperation::NewBody && shown.iter().any(Vec::is_empty) {
             return None;
         }

@@ -7,6 +7,8 @@
 //! that they name are ordinary sketch entity records.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -151,7 +153,7 @@ fn frame_body(cursor: &mut Cursor<'_>) -> Result<BoxMember, CodecError> {
 
 fn group_body(cursor: &mut Cursor<'_>) -> Result<BoxMember, CodecError> {
     cursor.u32("box group value")?;
-    let mut references = Vec::with_capacity(GROUP_REFERENCES);
+    let mut references = Vec::new();
     for _ in 0..GROUP_REFERENCES {
         references.push(cursor.reference("box group reference")?);
     }
@@ -225,11 +227,13 @@ pub(super) fn check_roles(inventory: &mut SketchInventory) {
                         if !frame_ok {
                             failed.push(BoxRole::GroupFrame);
                         }
-                        let lines_ok = references[1..5].iter().all(|reference| {
-                            at(reference).is_some_and(|entity| {
-                                matches!(entity.kind, PmDcSketchEntityKind::Line { .. })
-                                    && entity.entity_flags & BOX_LINE_FLAG != 0
-                                    && same_sketch(entity)
+                        let lines_ok = references.get(1..5).is_some_and(|lines| {
+                            lines.iter().all(|reference| {
+                                at(reference).is_some_and(|entity| {
+                                    matches!(entity.kind, PmDcSketchEntityKind::Line { .. })
+                                        && entity.entity_flags & BOX_LINE_FLAG != 0
+                                        && same_sketch(entity)
+                                })
                             })
                         });
                         if !lines_ok {

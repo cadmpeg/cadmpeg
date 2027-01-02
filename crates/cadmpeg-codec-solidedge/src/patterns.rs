@@ -12,6 +12,8 @@
 //! `feature.pattern-sense-assumed`. Stored lengths are metres and stored
 //! angles are radians; the design states millimetres.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 mod mirrored;
 mod occurrences;
@@ -20,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use occurrences::Occurrences;
 
-use cadmpeg_core::decode::{bounded_len, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, FrameValue,
 };
@@ -181,7 +183,6 @@ const REFERENCE_TAG: u32 = 0x10;
 const REFERENCE_MARK: u32 = 0x8000_0000;
 const WORD: usize = 4;
 const TWO_WORDS: usize = 2 * WORD;
-const MIN_SEPARATOR_NAME_BYTES: usize = WORD + 1;
 const TRIPLE: usize = 12;
 const REAL: usize = 8;
 
@@ -227,11 +228,7 @@ fn read_separator_names(
         return None;
     }
     let mut at = start;
-    let mut names = Vec::with_capacity(bounded_len(
-        u64::try_from(count).ok()?,
-        MIN_SEPARATOR_NAME_BYTES,
-        bytes.len().checked_sub(start)?,
-    )?);
+    let mut names = Vec::new();
     for index in 0..count {
         let (name, end) = crate::counted_span(bytes, at, 1)?;
         if name.last() != Some(&0) {
@@ -627,12 +624,16 @@ fn read_profile_pattern(
             {
                 if turns_full_circle(counts[0], step.get()) {
                     for index in &mut skipped {
-                        let coordinate = u32::try_from(index.0[0])
+                        let first = index
+                            .0
+                            .first_mut()
+                            .ok_or_else(|| "a skipped index is empty".to_owned())?;
+                        let coordinate = u32::try_from(*first)
                             .map_err(|_| "a skipped index does not fit".to_owned())?;
                         let flipped = counts[0].checked_sub(coordinate).ok_or_else(|| {
                             "a skipped index exceeds the pattern count".to_owned()
                         })?;
-                        index.0[0] = i32::try_from(flipped)
+                        *first = i32::try_from(flipped)
                             .map_err(|_| "a skipped index does not fit".to_owned())?;
                     }
                     skipped.sort_by(|left, right| left.0.cmp(&right.0));
@@ -1029,17 +1030,14 @@ fn sketch_layout_with_arc(
                     "second",
                 )?)
             };
-            let layout = PatternLayout::Linear(LinearLayout {
-                seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
-                second,
-                ..LinearLayout::new(linear_run(
-                    frame,
-                    first,
-                    count(first_count, "first")?,
-                    first_step,
-                    "first",
-                )?)
-            });
+            let first = linear_run(
+                frame,
+                first,
+                count(first_count, "first")?,
+                first_step,
+                "first",
+            )?;
+            let layout = PatternLayout::Linear(LinearLayout::repeating(first, second));
             Ok(SketchLayout {
                 layout,
                 arc_direction: None,
@@ -1114,7 +1112,7 @@ impl CopyIndex {
 
     fn owner_of(&self, id: u32) -> Option<(u32, &'static str, &BTreeSet<u32>)> {
         let index = (*self.by_part.get(&id)?)?;
-        let (owner, kind, copies) = &self.owners[index];
+        let (owner, kind, copies) = self.owners.get(index)?;
         Some((*owner, *kind, copies))
     }
 }
@@ -1136,7 +1134,7 @@ impl Seeds<'_, '_> {
     /// all of them are present in `stored` (§8.2, §8.3).
     fn resolve(&self, group: u32, stored: Vec<u32>) -> Result<Vec<u32>, String> {
         let mut distinct = BTreeSet::new();
-        let mut members = Vec::with_capacity(stored.len());
+        let mut members = Vec::new();
         for id in stored {
             let named = match self.listed.kind(id) {
                 Some(Kind::Folder(Some(members))) => members.as_slice(),
@@ -1144,7 +1142,7 @@ impl Seeds<'_, '_> {
             };
             members.extend(named.iter().copied().filter(|&id| distinct.insert(id)));
         }
-        let mut ids = Vec::with_capacity(members.len());
+        let mut ids = Vec::new();
         let mut stated = BTreeSet::new();
         for id in members {
             let copied = if self.listed.contains(id) {
@@ -1442,7 +1440,7 @@ pub(crate) fn mirror_copy_entries(
         Some(seeds.len()),
         &[PART_CLASS, CONSTRUCTION_CLASS],
     )?;
-    let mut pairs = Vec::with_capacity(seeds.len());
+    let mut pairs = Vec::new();
     for ((&seed_id, &copy_id), entry_name) in seeds.iter().zip(&copies).zip(&names) {
         if listed_ids.contains(&copy_id) {
             return None;
@@ -1802,8 +1800,7 @@ pub(crate) fn project(
             }
         };
         let smart_parts = if let Some((smart, _)) = smart_for_link.as_ref() {
-            let mut parts_by_result =
-                Vec::with_capacity(smart.results.as_ref().map_or(0, Vec::len));
+            let mut parts_by_result = Vec::new();
             let mut copies = BTreeSet::new();
             let mut all_valid = true;
             for &result_id in smart.results.as_deref().unwrap_or_default() {
@@ -1880,9 +1877,13 @@ pub(crate) fn project(
         let found = feature_indices.get(&feature_id(entry.object)).copied();
         let stored_idx = found.filter(|_| projected.is_ok());
         if let Some(index) = found {
-            apply(&mut ir.design.features[index], projected, losses);
+            if let Some(feature) = ir.design.features.get_mut(index) {
+                apply(feature, projected, losses);
+            }
         }
-        let group_op = stored_idx.map(|idx| &ir.design.features[idx].definition.operation);
+        let group_op = stored_idx
+            .and_then(|idx| ir.design.features.get(idx))
+            .map(|feature| &feature.definition.operation);
         let is_mirror_op = matches!(
             group_op,
             Some(FeatureOperation::Pattern(pat))

@@ -1887,22 +1887,55 @@ fn derived_guide(
     tolerance: f64,
 ) -> Option<NurbsCurveRecord<2>> {
     let count = cadmpeg_core::convert::f64_from_index(GUIDE_SAMPLES)?;
+    let domain = surface_domain(surface)?;
+    let closed = [0, 1].map(|axis| closes(surface, axis, tolerance));
+    // A foot that stops at a parameter bound can belong to the other side of a seam.
+    let seated = |point: V3, start: [f64; 2]| -> Option<[f64; 2]> {
+        let gap = |uv: [f64; 2]| {
+            let apart = sub(surface_point(surface, uv)?, point);
+            Some(dot(apart, apart).sqrt())
+        };
+        let mut foot = project(surface, point, start)?;
+        for axis in (0..2).filter(|axis| closed[*axis]) {
+            let [low, high] = domain[axis];
+            let mut across = foot;
+            across[axis] = if foot[axis] <= low {
+                high
+            } else if foot[axis] >= high {
+                low
+            } else {
+                continue;
+            };
+            if let Some(other) = project(surface, point, across) {
+                if gap(other)? + tolerance < gap(foot)? {
+                    foot = other;
+                }
+            }
+        }
+        Some(foot)
+    };
     let mut points: Vec<[f64; 2]> = Vec::new();
-    for index in 0..=GUIDE_SAMPLES {
+    let sample = |index: usize| {
         let fraction = cadmpeg_core::convert::f64_from_index(index)? / count;
         let t = if forward {
             range[0] + (range[1] - range[0]) * fraction
         } else {
             range[1] - (range[1] - range[0]) * fraction
         };
-        let point = evaluate(curve, t)?;
+        evaluate(curve, t)
+    };
+    for index in 0..=GUIDE_SAMPLES {
+        let point = sample(index)?;
         let start = match points.last() {
             Some(previous) => *previous,
-            None => grid_nearest(surface, point)?,
+            // A start on a seam takes the side that the walk leaves it on.
+            None => {
+                let inward = sample(1)?;
+                seated(inward, grid_nearest(surface, inward)?)?
+            }
         };
-        points.push(project(surface, point, start)?);
+        points.push(seated(point, start)?);
     }
-    let domain = surface_domain(surface)?;
     for axis in 0..2 {
         let other = usize::from(axis == 0);
         let width = (domain[axis][1] - domain[axis][0]).abs();
@@ -1910,7 +1943,7 @@ fn derived_guide(
             (point[axis] - domain[axis][0]).abs() <= BOX_MARGIN * width
                 || (domain[axis][1] - point[axis]).abs() <= BOX_MARGIN * width
         });
-        if !on_seam || !closes(surface, axis, tolerance) {
+        if !on_seam || !closed[axis] {
             continue;
         }
         let rising = points.last()?[other] > points.first()?[other];
@@ -2476,6 +2509,38 @@ fn oriented_pcurve(
             .get(face)
             .map(|surface| (surface, out.tolerance)),
     };
+    let plane = matches!(carrier, (Catalog::Analytic, index)
+        if brep.analytic_surfaces.get(*index).is_some_and(|surface| surface.kind == SurfaceKind::Plane));
+    // `derive_pcurves` serves the NURBS carriers; a curved analytic face with no
+    // pcurve takes one from its edge on the converted surface.
+    if oriented.pcurve.is_none() && !plane {
+        let record = brep.faces.get(face)?;
+        let position = record.loops.iter().position(|loop_| {
+            brep.loops
+                .get(*loop_)
+                .is_some_and(|loop_| loop_.oriented_edges.contains(&index))
+        })?;
+        let surface = out.nurbs_surfaces.get(face)?;
+        let edge_curve = out.nurbs_curves.get(oriented.edge)?;
+        let range = out.edges.get(oriented.edge)?.range;
+        let guide = derived_guide(
+            surface,
+            edge_curve,
+            range,
+            oriented.orientation,
+            (position == 0) == record.same_sense,
+            out.tolerance,
+        )?;
+        return projected_nurbs_pcurve(
+            surface,
+            &guide,
+            edge_curve,
+            range,
+            oriented.orientation,
+            tolerance,
+        )
+        .map(|curve| (curve, false));
+    }
     let curve = match oriented.pcurve {
         Some((Catalog::Nurbs, pcurve)) => brep.nurbs_pcurves.get(pcurve)?.clone(),
         Some((Catalog::Analytic, pcurve)) => {
@@ -2507,8 +2572,6 @@ fn oriented_pcurve(
         }),
         (Catalog::Nurbs, _) => None,
     };
-    let plane = matches!(carrier, (Catalog::Analytic, index)
-        if brep.analytic_surfaces.get(*index).is_some_and(|surface| surface.kind == SurfaceKind::Plane));
     let edge_curve = out.nurbs_curves.get(oriented.edge)?;
     let range = out.edges.get(oriented.edge)?.range;
     match revolved {

@@ -60,6 +60,7 @@ pub(crate) mod surface_extension;
 pub(crate) mod sweep_options;
 pub(crate) mod table_pattern;
 pub(crate) mod thread;
+mod variable_fillet;
 
 /// Version preference for the named-object header (DR-1245).
 const NAMED_STRING_VERSION: u32 = 10000;
@@ -3274,6 +3275,10 @@ pub(crate) fn compedge(r: &mut Reader<'_>) -> Res<V> {
     };
     if r.zeros(r.p, 62) && tagword(w) {
         r.skip(62);
+    } else if r.st.sk.handle_units() && me.as_deref() == Some("moCompEdge_c") {
+        if let Some(tail) = dimension::edge_entity_tail(r) {
+            r.skip(tail);
+        }
     }
     if me.as_deref() == Some("moCompLoop_c")
         && r.eq(r.p, &LOOP_TAIL)
@@ -3719,6 +3724,11 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         V::from(r.f64()?)
     };
     let name = n.get("name").clone();
+    if r.st.dimension.value_parameter {
+        r.expect_bytes(&[0], "parameter u8 0")?;
+        record(r, entry.as_ref(), &name, &val, value_at, None);
+        return Ok(V::map([("name", name), ("value", val)]));
+    }
     let featdim = r.st.core.featdim.last().copied().unwrap_or(false);
     if featdim {
         let oid = if r.byte(r.p)? == 0 && at_class_ok(r, r.p, 1, &["moDimTolerance_c"]) {
@@ -5431,8 +5441,8 @@ const PMARK_ENTRIES: u32 = 4096;
 /// The zero bytes that close a faceless mark record after its u32 `0`; the short form writes ten.
 const PMARK_CLOSE_ZEROS: usize = 14;
 const PMARK_SHORT_CLOSE_ZEROS: usize = 10;
-/// The first `swVersion` whose mark record's zero form closes with fourteen zero bytes after its
-/// GUID count; below it the form closes with ten, or with fourteen where ten end at no object.
+/// The first `swVersion` whose mark record's zero and GUID forms close with fourteen zero bytes;
+/// below it they close with ten, or with fourteen where ten end at no object.
 const PMARK_LONG_CLOSE_VERSION: u32 = 7000;
 
 /// Where the two identifier lists of an in-place mark record at `at` end: u16 `0`, the zero flag
@@ -5715,27 +5725,20 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
         let tail_word = if r.eq(r.p, &[1, 0, 0, 0]) && at_zeros(r, r.p, 4, 10) && at_obj(r, r.p, 14)
         {
             // u32 `1` and ten zero bytes in place of the fourteen.
-            r.u32()?
+            let word = r.u32()?;
+            r.skip(10);
+            word
         } else if let Some((refs, end)) = pmark_close_refs_at(r, r.p) {
             r.p = end;
             let refs = refs.into_iter().map(V::from).collect();
             return Ok(V::map([("close_refs", V::List(refs))]));
         } else if ver_or(r, u32::MAX) < PMARK_LONG_CLOSE_VERSION {
-            let short_end = add_or(r.p, PMARK_SHORT_CLOSE_ZEROS, "pmark short close offset")?;
-            if !(short_end == r.len() || objat(r, short_end))
-                && r.zeros(r.p, PMARK_CLOSE_ZEROS)
-                && at_obj(r, r.p, PMARK_CLOSE_ZEROS)
-            {
-                // A file of this band that closes with the later form: fourteen zero bytes,
-                // where ten leave neither the end of the stream nor an object.
-                r.skip(PMARK_CLOSE_ZEROS - PMARK_SHORT_CLOSE_ZEROS);
-            }
+            pmark_short_close(r)?;
             0
         } else {
-            r.expect_zeros(4, "pmark 14 zero")?;
+            r.expect_zeros(PMARK_CLOSE_ZEROS, "pmark 14 zero")?;
             0
         };
-        r.expect_zeros(10, "pmark 14 zero")?;
         return Ok(V::List(vec![
             V::from("zero"),
             V::from(big_x),
@@ -5772,6 +5775,9 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
             let word = r.u32()?;
             r.skip(10);
             word
+        } else if ver_or(r, u32::MAX) < PMARK_LONG_CLOSE_VERSION {
+            pmark_short_close(r)?;
+            0_u32
         } else {
             let z = r.zero_run(r.p, 16);
             if z < 12 {
@@ -5807,6 +5813,22 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
         }
     }
     Err(bad(format!("pmark g {g} at +{}", r.p)))
+}
+
+/// Reads the zero bytes that close a mark record of the zero or GUID form in a file whose
+/// `swVersion` is below [`PMARK_LONG_CLOSE_VERSION`]: ten, or fourteen where ten leave neither the
+/// end of the stream nor an object and an object follows fourteen.
+fn pmark_short_close(r: &mut Reader<'_>) -> Res<()> {
+    let short_end = add_or(r.p, PMARK_SHORT_CLOSE_ZEROS, "pmark short close offset")?;
+    let long = !(short_end == r.len() || objat(r, short_end))
+        && r.zeros(r.p, PMARK_CLOSE_ZEROS)
+        && at_obj(r, r.p, PMARK_CLOSE_ZEROS);
+    let zeros = if long {
+        PMARK_CLOSE_ZEROS
+    } else {
+        PMARK_SHORT_CLOSE_ZEROS
+    };
+    r.expect_zeros(zeros, "pmark short close zero")
 }
 
 /// A mark record's face list: a little-endian u32 count and that many faces,
@@ -6118,12 +6140,11 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
         }
         lists.push(r.ptr(None)?);
     }
-    if r.eq(r.p, &VAR_FILLET_LISTS_LEAD) && at_class(r, r.p, VAR_FILLET_LISTS_LEAD.len(), SUOBLIST)?
-    {
-        // A variable fillet: after its dimension lists, these bytes, its
-        // edge lists and the head of the end block, with no `ff` block.
-        r.skip(VAR_FILLET_LISTS_LEAD.len());
-        var_fillet_end(r)?;
+    if variable_fillet::lists_at(r)? {
+        // A variable fillet: after its dimension lists, a lead, its edge lists and the head of
+        // the end block, with no `ff` block.
+        r.skip(variable_fillet::LEAD_LEN);
+        variable_fillet::read_end(r)?;
         return Ok(n);
     }
     let mut z = r.zero_run(r.p, FILLET_LIST_GAP);
@@ -6363,36 +6384,6 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
 
 const FILLET_END_HEAD: usize = 26;
 
-/// A variable fillet's end: `suObList` objects, zero bytes, the head of the
-/// end block, then zero bytes and `suObList` objects up to the next object.
-fn var_fillet_end(r: &mut Reader<'_>) -> Res<()> {
-    let mut head = false;
-    loop {
-        let gap = r.zero_run(r.p, FILLET_LIST_GAP);
-        if let Some(gap) = (0..=gap).find(|&z| at_class_ok(r, r.p, z, SUOBLIST)) {
-            // Zero bytes and a list; a list's class tag can open with a zero byte.
-            r.skip(gap);
-            r.ptr(None)?;
-            continue;
-        }
-        if !head
-            && r.p
-                .checked_add(gap)
-                .is_some_and(|p| fillet_end_at(r, p, FILLET_END_HEAD))
-        {
-            let skip = add_or(gap, FILLET_END_HEAD, "variable fillet end skip")?;
-            r.skip(skip);
-            head = true;
-            continue;
-        }
-        if head && at_obj(r, r.p, gap) {
-            r.skip(gap);
-            return Ok(());
-        }
-        return Err(bad(format!("variable fillet end at +{}", r.p)));
-    }
-}
-
 const FILLET_BARE_END: usize = 18;
 
 /// The bytes of a fillet's end block that hold a little-endian u32 of its
@@ -6413,9 +6404,6 @@ fn fillet_end_at(r: &Reader<'_>, at: usize, len: usize) -> bool {
         && (len <= FILLET_END_FLAG || at_byte_ok(r, at, FILLET_END_FLAG, |b| b <= 1))
         && at_eq(r, at, flag_end, &FILLET_END[flag_end..len])
 }
-
-/// The bytes `00 00 01 00 00 00 00` after a variable fillet's dimension lists.
-const VAR_FILLET_LISTS_LEAD: [u8; 7] = [0, 0, 1, 0, 0, 0, 0];
 
 const FILLET_DIM_ZEROS: usize = 96;
 
@@ -6595,6 +6583,7 @@ pub(crate) fn ctxunit(r: &mut Reader<'_>) -> Res<V> {
     if isver(r, r.p) {
         r.skip(4);
     }
+    r.note_unit_context(&cfg);
     Ok(V::from(cfg))
 }
 
@@ -6608,7 +6597,9 @@ pub(crate) fn thinspec(r: &mut Reader<'_>) -> Res<V> {
     let wall = r.u32()?;
     r.u32()?;
     r.thin_walls.push((at, wall));
-    r.ptr(None)?;
+    if !r.ptr(None)?.is_null() {
+        r.wall_caps.push(at);
+    }
     for z in [12_usize, 8, 10] {
         if r.zeros(r.p, z) && (z == 12 || at_obj(r, r.p, z)) {
             r.skip(z);

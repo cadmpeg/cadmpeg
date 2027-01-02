@@ -33,21 +33,8 @@ pub(super) fn read(
     if version >= LONGER_DOCUMENT_VERSION {
         return Ok(None);
     }
-    let Some((_, start)) = declared(payload, 0, LIST_CLASS) else {
+    let Some((mut list, count)) = List::declared(ctx, payload) else {
         return Ok(None);
-    };
-    let Some(count) = View::u16_le_at(payload, start) else {
-        return Ok(None);
-    };
-    let Some(at) = start.checked_add(size_of::<u16>()) else {
-        return Ok(None);
-    };
-    let mut list = List {
-        ctx,
-        payload,
-        at,
-        numbers: None,
-        strings: BTreeMap::new(),
     };
     let mut documents = Documents::new();
     for _ in 0..count {
@@ -58,6 +45,24 @@ pub(super) fn read(
         documents.insert(number, path);
     }
     Ok(Some(documents))
+}
+
+/// The strings of the path and name handles in the document list, by map index, up to the end of
+/// the list or to the first document of another layout.
+pub(in crate::assembly) fn strings(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+) -> Result<BTreeMap<u32, String>, CodecError> {
+    let Some((mut list, count)) = List::declared(ctx, payload) else {
+        return Ok(BTreeMap::new());
+    };
+    for _ in 0..count {
+        ctx.charge_entities(1, "read SolidWorks listed document")?;
+        if list.document()?.is_none() {
+            break;
+        }
+    }
+    Ok(list.strings)
 }
 
 /// The numbers of the two classes and of the next object or class.
@@ -85,7 +90,21 @@ struct List<'a> {
     strings: BTreeMap<u32, String>,
 }
 
-impl List<'_> {
+impl<'a> List<'a> {
+    /// The list that `payload` declares, and the count of its documents.
+    fn declared(ctx: &'a DecodeContext<'a>, payload: &'a [u8]) -> Option<(Self, u16)> {
+        let (_, start) = declared(payload, 0, LIST_CLASS)?;
+        let count = View::u16_le_at(payload, start)?;
+        let list = Self {
+            ctx,
+            payload,
+            at: start.checked_add(size_of::<u16>())?,
+            numbers: None,
+            strings: BTreeMap::new(),
+        };
+        Some((list, count))
+    }
+
     /// The number and the path of the document object at the position, which
     /// moves to its end.
     fn document(&mut self) -> Result<Option<(u32, String)>, CodecError> {

@@ -725,3 +725,26 @@ fn an_object_that_two_streams_name_differently_stays_unnamed() {
     assert_eq!(codes, ["attributes.name-conflict"]);
     assert!(losses[0].message.starts_with("1 "), "{}", losses[0].message);
 }
+
+#[test]
+fn rejects_truncated_attr_values_and_bogus_declared_counts() {
+    assert!(validate_attr_values(&[], &[TAG_U32]).is_none());
+    assert!(validate_attr_values(&[0; 1], &[TAG_U32]).is_none());
+    let mut bad_def = def_body(0, &[TAG_U32]);
+    // Overwrite field_count (after 4-byte set_index + 2-byte reserved + 4-byte version = offset 10).
+    bad_def[10..14].copy_from_slice(&u32::MAX.to_le_bytes());
+    let tt = TypeTable::parse(&build_typetable(base_classes())).unwrap();
+    let (cluster_bytes, sm_bytes) = build_cluster_and_map(1, &[(0x2002, 2, bad_def)]);
+    let sm = SpaceMap::parse(&sm_bytes).unwrap();
+    let maps = vec![(1, sm)];
+    let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+    assert!(parse_metadata(&cluster, &tt).is_none());
+
+    let mut bad_table = table_body(&[([1; 16], 0x2002)]);
+    bad_table[0..2].copy_from_slice(&u16::MAX.to_le_bytes());
+    let (cluster_bytes, sm_bytes) = build_cluster_and_map(1, &[(0x2001, 1, bad_table)]);
+    let sm = SpaceMap::parse(&sm_bytes).unwrap();
+    let maps = vec![(1, sm)];
+    let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+    assert!(parse_metadata(&cluster, &tt).is_none());
+}

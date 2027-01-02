@@ -1195,7 +1195,8 @@ fn typed_parameter_tail_start(payload: &[u8]) -> Option<usize> {
     let mut cursor = start.checked_add(1)?;
     let reference = cadmpeg_f3d_native::bytes::take_reference(payload, &mut cursor)?;
     let (_, guid) = reference.local()?;
-    (guid == Some(PARAMETER_TAIL_TYPE_GUID) && cursor == payload.len()).then_some(start)
+    let typed = guid.is_some_and(|guid| guid.eq_ignore_ascii_case(PARAMETER_TAIL_TYPE_GUID));
+    (typed && cursor == payload.len()).then_some(start)
 }
 
 pub(in crate::design) fn is_typed_parameter_frame(payload: &[u8]) -> bool {

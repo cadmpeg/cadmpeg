@@ -1,6 +1,7 @@
 //! History feature class binding.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::is_class_token;
 use super::operations::repeated_class_token;
@@ -193,7 +194,7 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         .iter()
         .flat_map(|history| &history.features)
         .collect::<Vec<_>>();
-    let mut bound = vec![None::<&str>; features.len()];
+    let mut bound: Vec<Option<&str>> = features.iter().map(|_| None).collect();
     let declared = DeclaredClasses::new(lanes);
     for (feature, bound) in features.iter().zip(&mut bound) {
         *bound = declared.of(feature);
@@ -397,7 +398,7 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         classes.sort_by(Ord::cmp);
         classes.dedup();
     }
-    let mut assumed = vec![false; features.len()];
+    let mut assumed: Vec<bool> = features.iter().map(|_| false).collect();
     for ((feature, bound), assumed) in features.iter().zip(&mut bound).zip(&mut assumed) {
         if bound.is_some() {
             continue;

@@ -11,7 +11,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{CodecName, InstanceIndex, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{CodecName, InstanceIndex, NativeName};
 use cadmpeg_ir::design::ops::body::{
     InstanceChange, InstanceOverride, Pattern, PatternInstances, PatternSeeds,
 };
@@ -973,10 +973,10 @@ fn native_seed(lane: &str, at: usize, slot: usize, name: Option<&str>) -> Option
         text.push_str(name);
     }
     let mut seed = Picked::new(PickTarget::Native { within: None });
-    seed.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(text)?),
-    });
+    seed.native = Some(NativeName::text(
+        cadmpeg_ir::codec_id!("sldprt"),
+        NonBlankString::new(text)?,
+    ));
     Some(seed)
 }
 

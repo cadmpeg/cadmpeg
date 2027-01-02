@@ -7,7 +7,14 @@
 //! convert from metres to millimetres; knots and parameter-space poles keep
 //! their stored values. The `sense` of the wrapping `B_SURFACE` stays with
 //! the host.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::collections::BTreeMap;
 
@@ -331,7 +338,7 @@ fn expand(knots: &Knots<'_>, expected: usize) -> Result<Vec<f64>, Refusal> {
         {
             return Err(Refusal::Fields);
         }
-        expanded.extend(std::iter::repeat_n(*value, multiplicity));
+        expanded.extend((0..multiplicity).map(|_| *value));
     }
     (expanded.len() == expected)
         .then_some(expanded)
@@ -354,16 +361,19 @@ type Lanes<P> = (Vec<P>, Option<Vec<f64>>);
 fn spatial_poles(vertices: &[f64], count: usize, rational: bool) -> Result<Lanes<Point3>, Refusal> {
     poles::<_, 3>(vertices, count, rational, |pole, weight| {
         Point3::new(
-            pole[0] / weight * MILLIMETRES_PER_METRE,
-            pole[1] / weight * MILLIMETRES_PER_METRE,
-            pole[2] / weight * MILLIMETRES_PER_METRE,
+            pole.first().copied().unwrap_or(0.0) / weight * MILLIMETRES_PER_METRE,
+            pole.get(1).copied().unwrap_or(0.0) / weight * MILLIMETRES_PER_METRE,
+            pole.get(2).copied().unwrap_or(0.0) / weight * MILLIMETRES_PER_METRE,
         )
     })
 }
 
 fn planar_poles(vertices: &[f64], count: usize, rational: bool) -> Result<Lanes<Point2>, Refusal> {
     poles::<_, 2>(vertices, count, rational, |pole, weight| {
-        Point2::new(pole[0] / weight, pole[1] / weight)
+        Point2::new(
+            pole.first().copied().unwrap_or(0.0) / weight,
+            pole.get(1).copied().unwrap_or(0.0) / weight,
+        )
     })
 }
 
@@ -378,13 +388,24 @@ fn poles<P, const DIMENSION: usize>(
         .ok_or(Refusal::Fields)?;
     let lane = count.checked_mul(dim).ok_or(Refusal::Fields)?;
     let used = vertices.get(..lane).ok_or(Refusal::Fields)?;
-    vertices[lane..]
+    vertices
+        .get(lane..)
+        .ok_or(Refusal::Fields)?
         .iter()
         .all(|value| *value == 0.0)
         .then_some(())
         .ok_or(Refusal::Fields)?;
-    let mut points = Vec::with_capacity(count);
-    let mut weights = rational.then(|| Vec::with_capacity(count));
+    let mut points = Vec::new();
+    points
+        .try_reserve_exact(count)
+        .map_err(|_| Refusal::Fields)?;
+    let mut weights = if rational {
+        let mut w = Vec::new();
+        w.try_reserve_exact(count).map_err(|_| Refusal::Fields)?;
+        Some(w)
+    } else {
+        None
+    };
     for pole in used.chunks_exact(dim) {
         let weight = weight(pole, rational)?;
         points.push(point(pole, weight));

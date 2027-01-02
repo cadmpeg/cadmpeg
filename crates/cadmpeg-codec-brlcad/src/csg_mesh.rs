@@ -3,6 +3,7 @@
 //! ellipsoids and elliptical/oblique `ID_TGC` solids.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -191,12 +192,14 @@ pub(crate) fn emit_tgc_tessellation(
     }
     let flip = orient < 0.0;
 
-    let mut vertices = Vec::with_capacity(
-        SLICES
-            .checked_mul(2)
-            .and_then(|n| n.checked_add(2))
-            .unwrap_or(0),
-    );
+    let mut vertices = Vec::new();
+    let v_cap = SLICES
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(2))
+        .unwrap_or(0);
+    if vertices.try_reserve_exact(v_cap).is_err() {
+        return Ok(false);
+    }
     let Some(bot_c_fp) = FinitePoint3::new(pt3(tgc.base)) else {
         return Ok(false);
     };

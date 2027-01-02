@@ -93,14 +93,15 @@ pub(crate) fn transfer(
     bytes: &[u8],
     sources: &GuiSources<'_, '_>,
 ) -> Result<Graph, CodecError> {
-    match transfer_xml(ctx, ir, bytes, sources) {
+    match ctx.run_part(|| transfer_xml(ctx, ir, bytes, sources))? {
+        Ok(graph) => Ok(graph),
         Err(error @ (CodecError::Malformed(_) | CodecError::Truncated { .. })) => {
             source_only_graph(ctx, bytes, None, Cause::Unreadable, error)
         }
-        Err(error @ CodecError::NotImplemented(_)) => {
+        Err(error @ (CodecError::NotImplemented(_) | CodecError::ResourceLimit(_))) => {
             source_only_graph(ctx, bytes, None, Cause::Undecoded, error)
         }
-        result => result,
+        Err(error) => Err(error),
     }
 }
 
@@ -267,6 +268,16 @@ fn transfer_schema_one(
         xml.descendants()
             .filter(|node| node.has_tag_name("ViewProvider")),
     );
+    if providers.iter().any(|provider| {
+        provider
+            .ancestors()
+            .skip(1)
+            .any(|ancestor| ancestor.has_tag_name("ViewProvider"))
+    }) {
+        return Err(CodecError::Malformed(
+            "GuiDocument.xml has a ViewProvider inside a ViewProvider".into(),
+        ));
+    }
     if let Some(container) = first_view_provider_data {
         let declared = container
             .attribute("Count")
@@ -487,7 +498,7 @@ fn transfer_schema_one(
         if let Some(style) = values
             .get("DrawStyle")
             .and_then(|value| value.attribute("value"))
-            .filter(|style| *style != "0")
+            .filter(|style| crate::native::stored_index(style) != Some(0))
         {
             push_gui_appearance_loss(
                 &mut losses,

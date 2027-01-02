@@ -1265,7 +1265,11 @@ fn emit_shell_mesh(
             emit.summary.malformed = true;
             break;
         };
-        let mut outer = Vec::with_capacity(n);
+        let mut outer = Vec::new();
+        if outer.try_reserve_exact(n).is_err() {
+            emit.summary.malformed = true;
+            break;
+        }
         for &idx in outer_slice {
             if let Ok(u) = u32::try_from(idx) {
                 if usize::try_from(u).is_ok_and(|ui| ui < nv) {
@@ -1295,7 +1299,12 @@ fn emit_shell_mesh(
                 truncated = true;
                 break;
             };
-            let mut hole = Vec::with_capacity(hlen);
+            let mut hole = Vec::new();
+            if hole.try_reserve_exact(hlen).is_err() {
+                emit.summary.malformed = true;
+                truncated = true;
+                break;
+            }
             for &idx in hole_slice {
                 if let Ok(u) = u32::try_from(idx) {
                     if usize::try_from(u).is_ok_and(|ui| ui < nv) {
@@ -1822,7 +1831,7 @@ fn decode_embedded_lwpolyline(
     } else {
         num_pts.checked_sub(1)?
     };
-    let mut out = Vec::with_capacity(num_pts);
+    let mut out = Vec::new();
     for i in 0..seg_count {
         let p0 = pts_2d[i];
         let next_i = i.checked_add(1).map(|n| if n == num_pts { 0 } else { n })?;

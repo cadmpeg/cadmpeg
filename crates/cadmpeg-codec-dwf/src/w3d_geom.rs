@@ -3,6 +3,7 @@
 //! primitive, marker point-cloud, and camera parsing and CADIR lowering.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_ir::tessellation::{fan_indices, strip_indices, StripSwap};
 use std::f64::consts::{PI, TAU};
@@ -253,7 +254,7 @@ fn read_raw_points(view: &mut View<'_>, count: usize) -> Result<Vec<[f64; 3]>, &
     if needed > view.remaining() {
         return Err("truncated HSF shell vertex data");
     }
-    let mut positions = Vec::with_capacity(count);
+    let mut positions = Vec::new();
     for _ in 0..count {
         positions.push(read_vec3_f32(view).ok_or("truncated or non-finite HSF shell vertex")?);
     }
@@ -293,7 +294,7 @@ fn read_quantized_points(view: &mut View<'_>, count: usize) -> Result<Vec<[f64; 
         return Err("invalid HSF quantization denominator");
     }
 
-    let mut positions = Vec::with_capacity(count);
+    let mut positions = Vec::new();
     match bits {
         8 => {
             for _ in 0..count {
@@ -463,7 +464,7 @@ fn read_unit_normals(view: &mut View<'_>, count: usize) -> Result<Vec<[f64; 3]>,
     if needed > view.remaining() {
         return Err("truncated HSF shell normal data");
     }
-    let mut normals = Vec::with_capacity(count);
+    let mut normals = Vec::new();
     for _ in 0..count {
         let raw = read_vec3_f32(view).ok_or("truncated or non-finite HSF shell normal")?;
         let len = (raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]).sqrt();
@@ -487,7 +488,7 @@ fn read_color_lane(view: &mut View<'_>, count: usize) -> Result<Vec<Rgba>, &'sta
     if needed > view.remaining() {
         return Err("truncated HSF shell color lane");
     }
-    let mut out = Vec::with_capacity(count);
+    let mut out = Vec::new();
     for _ in 0..count {
         let (Some(r), Some(g), Some(b)) = (view.u8(), view.u8(), view.u8()) else {
             return Err("truncated HSF shell color entry");
@@ -536,7 +537,7 @@ pub(crate) fn read_point_list_f32(
     if needed > view.remaining() {
         return Err("truncated HSF point list bytes");
     }
-    let mut pts = Vec::with_capacity(count);
+    let mut pts = Vec::new();
     for _ in 0..count {
         pts.push(read_vec3_f32(view).ok_or("non-finite HSF point")?);
     }
@@ -1078,11 +1079,11 @@ pub(crate) fn emit_polygon_body(
     let loop_id = LoopId::mint(format!("dwf:geometry:loop#w3d-{stream_idx}-{lnum}"))
         .map_err(|e| CodecError::malformed(format!("invalid W3D loop id: {e}")))?;
 
-    let mut vert_ids = Vec::with_capacity(mapped.len());
+    let mut vert_ids = Vec::new();
     for &p in &mapped {
         vert_ids.push(emit_vertex(ctx, ir, counters, stream_idx, p)?);
     }
-    let mut coedge_ids = Vec::with_capacity(mapped.len());
+    let mut coedge_ids = Vec::new();
     for i in 0..mapped.len() {
         let next_i = i
             .checked_add(1)

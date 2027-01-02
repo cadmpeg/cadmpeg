@@ -16,7 +16,6 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::topology::Sense;
 
 use crate::assembly::{Datum, DatumKind, Datums};
 use crate::autograph::Autograph;
@@ -71,10 +70,7 @@ pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
         let element = match geometry {
             Some(SolvedSurfaceGeometry::Plane(plane)) => {
                 let (origin, normal) = plane_value(plane);
-                let sign = match face.sense {
-                    Sense::Forward => 1.0,
-                    Sense::Reversed => -1.0,
-                };
+                let sign = face.sense.sign();
                 Ok(datum(
                     DatumKind::Plane,
                     origin,
