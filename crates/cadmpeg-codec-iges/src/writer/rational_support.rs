@@ -1405,10 +1405,7 @@ fn rational_line(
     let degree = slope.degree()?;
     let last = pieces.len().checked_sub(1)?;
     let knot = |s: f64| (range[1] - range[0]).mul_add(s, range[0]);
-    let mut knots: Vec<f64> = Vec::new();
-    for _ in 0..=degree {
-        knots.push(range[0]);
-    }
+    let mut knots: Vec<f64> = (0..=degree).map(|_| range[0]).collect();
     let mut points = Vec::new();
     let mut weights = Vec::new();
     for (position, ([_, s1], piece_points, piece_weights)) in pieces.into_iter().enumerate() {
@@ -1424,14 +1421,10 @@ fn rational_line(
                 .map(|weight| weight * scale),
         );
         if position == last {
-            for _ in 0..=degree {
-                knots.push(range[1]);
-            }
+            knots.extend((0..=degree).map(|_| range[1]));
         } else {
             let value = knot(s1);
-            for _ in 0..degree {
-                knots.push(value);
-            }
+            knots.extend((0..degree).map(|_| value));
         }
     }
     PcurveNurbs::from_lanes(
