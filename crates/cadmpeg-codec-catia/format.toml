@@ -4,3 +4,7 @@ name = "CATIA"
 scopes = ["catia"]
 codec = "CatiaCodec"
 extensions = ["catpart", "catproduct", "catdrawing"]
+
+[write]
+extensions = ["catpart"]
+binary = true

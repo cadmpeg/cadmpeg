@@ -46,7 +46,7 @@ impl PartialEq for CachedValueViews {
 
 impl Eq for CachedValueViews {}
 
-const COMPACT_PREFIX_STALE_FLAG: u8 = 0x04;
+pub(crate) const COMPACT_PREFIX_STALE_FLAG: u8 = 0x04;
 
 /// One `7C05` entity-table record paired with a `7C09` object record.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -232,7 +232,7 @@ impl CatiaEntityRecord {
             .map(|(fields, packets)| (fields.as_slice(), packets.as_slice()))
     }
 
-    pub(super) fn record_suffix(&self) -> &[u8] {
+    pub(crate) fn record_suffix(&self) -> &[u8] {
         match &self.body {
             CatiaEntityRecordBody::Inline(_) => &[],
             CatiaEntityRecordBody::Nested { record_suffix, .. } => record_suffix,

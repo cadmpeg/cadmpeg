@@ -171,7 +171,7 @@ pub trait EncoderBackend {
     /// The domain this backend's targets come from.
     type Target: TargetDomain;
 
-    /// The domain value: [`DialectFree`] or a [`target::Catalog`] of this format's
+    /// The domain value: [`DialectFree`], [`target::SourceOnly`], or a [`target::Catalog`] of this format's
     /// output flavors.
     const TARGET: Self::Target;
 
@@ -395,6 +395,7 @@ fn finish_plan_output<E: EncoderBackend>(
         written_row,
         annotations,
         annotations_unchanged,
+        feature_operands_retained,
         spooled,
         companions,
     } = body;
@@ -427,12 +428,19 @@ fn finish_plan_output<E: EncoderBackend>(
     // writer, so a copy of it loses none of that.
     let copies_source = matches!(write_path, WritePath::VerbatimReplay);
     if identity.is_some() && !copies_source {
+        let retains_operands = feature_operands_retained
+            && matches!(
+                write_path,
+                WritePath::Patched {
+                    consumption: PatchConsumption::Replayed
+                }
+            );
         let marked = input
             .ir
             .design
             .features
             .iter()
-            .filter(|feature| feature.unstated.is_some())
+            .filter(|feature| !retains_operands && feature.unstated.is_some())
             .map(|feature| feature.id.as_str());
         losses.extend(if matches!(write_path, WritePath::Synthesized { .. }) {
             ListedExportLoss::EvaluationMissing.note(
@@ -1714,6 +1722,7 @@ pub struct ExportBody {
     pub companions: Vec<Companion>,
     pub(crate) spooled: Option<SpooledPayload>,
     pub(crate) annotations_unchanged: bool,
+    feature_operands_retained: bool,
 }
 
 impl ExportBody {
@@ -1741,7 +1750,15 @@ impl ExportBody {
             companions: Vec::new(),
             spooled: None,
             annotations_unchanged: false,
+            feature_operands_retained: false,
         }
+    }
+
+    /// State that a source patch preserves every unread feature operand in place.
+    /// Only applies to patches that replay retained bytes. All other loss checks
+    /// still apply, including unread process and product records.
+    pub fn retain_unread_feature_operands(&mut self) {
+        self.feature_operands_retained = true;
     }
 
     /// A synthesized payload counted on IR arenas that consumes no fidelity.

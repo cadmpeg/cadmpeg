@@ -797,37 +797,37 @@ sole write target carry"""
 [[support]]
 dialect = "catia:standard-nested"
 read = "L1"
-write = "none"
+write = "preserved"
 
 [[support]]
 dialect = "catia:fbb-only"
 read = "L1"
-write = "none"
+write = "preserved"
 
 [[support]]
 dialect = "catia:e5-stream"
 read = "L1"
-write = "none"
+write = "preserved"
 
 [[support]]
 dialect = "catia:zero-entity"
 read = "L1"
-write = "none"
+write = "preserved"
 
 [[support]]
 dialect = "catia:float-packed-inner-no-fbb"
 read = "L1"
-write = "none"
+write = "preserved"
 
 [[support]]
 dialect = "catia:inner-no-directory"
 read = "L1"
-write = "none"
+write = "preserved"
 
 [[support]]
 dialect = "catia:no-geometry-store"
 read = "detected"
-write = "none"
+write = "preserved"
 reason = """
 decoded to the design records and the document metadata; no golden fixture
 declares a container and stores no geometry"""
@@ -835,7 +835,7 @@ declares a container and stores no geometry"""
 [[support]]
 dialect = "catia:unknown"
 read = "unclassified-recovered"
-write = "none"
+write = "preserved"
 reason = """
 a storage family outside the declared set; decoded to metadata IR with a
 residual admission and no substituted dialect grammar"""

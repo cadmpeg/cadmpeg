@@ -44,3 +44,12 @@ fn geometry_depth_agrees_with_full_depth() {
     );
     assert_eq!(summary.cut, 0, "{summary:?}");
 }
+
+#[test]
+fn unchanged_parts_replay_verbatim() {
+    for (name, bytes) in harness().fixture_inputs() {
+        if crate::classify_v5_document(&bytes) == crate::V5DocumentKind::CatPart {
+            cadmpeg_test_support::roundtrip::verbatim_replay_holds(&CatiaCodec, &name, &bytes);
+        }
+    }
+}

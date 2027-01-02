@@ -4275,3 +4275,11 @@ No CATIA code carries a strict floor (CADIR §3.2).
 ## 14. Decode depth
 
 A geometry-depth decode, which the STEP, IGES, and Rhino writers request, reads the same native records as a design-depth decode and transfers the same neutral model, without the display colors of design records (§7.4). It stores in `native.catia` only the records that a `native_ref` of the model names, for example the `7C0B` value block (§7.4) of a display-color binding. A decode note gives the number of stored records and the number of records that the decode read. The losses that count native records state them as records that the CATIA source holds.
+
+A design-depth decode of a document classified as a CATPart retains the complete file at offset zero in the source fidelity record `catia:native:source-image#0`. A geometry-depth decode omits this record.
+
+The CATPart writer requires a retained image that matches the source digest and classifies as a CATPart. The target dialect must match the source. The writer replays an unchanged file byte for byte.
+
+For an edit, the writer reads that image again. It accepts only changes that it can reproduce in full by applying the edited parameter expressions to the original document. Both values must be positive millimetre literals. The compact `LENGTH` record must have lead `02` and suffix `84 96 82 <class> E6 <old:f64le> 81 <trailer>`. Only the eight bytes of the old value change in this record.
+
+For a pad or pocket, the parameter must drive an amount in the extrusion span. For a sketch, it must drive one radius constraint. The writer sets the update bit (§7.3.2) on the ordered body and on the pad, pocket, or sketch and its constraint. The writer keeps the stored geometry. CATIA recomputes it on Update.

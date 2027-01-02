@@ -1317,8 +1317,7 @@ fn stream_bytes_from_outer<'a>(
     descriptor_bytes(data, descriptor, outer.inner).map(|(bytes, _)| bytes)
 }
 
-/// Library-facing classification of a byte slice or prefix into a [`V5DocumentKind`]
-/// (no in-tree caller; detection admits every `V5_CFV2` container).
+/// Library-facing classification of a byte slice or prefix into a [`V5DocumentKind`].
 #[must_use]
 pub fn classify_v5_document(data: &[u8]) -> V5DocumentKind {
     V5OuterStreamView::parse(data).map_or(V5DocumentKind::NotV5, |view| view.kind)

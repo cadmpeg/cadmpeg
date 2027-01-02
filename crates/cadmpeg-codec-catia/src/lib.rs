@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read-only decoder for CATIA V5 `.CATPart` files into [`cadmpeg_ir::CadIr`].
+//! CATIA V5 decoder, replay, and dimension edits for retained `.CATPart` files.
 //!
 //! [`CatiaCodec`] implements [`cadmpeg_ir::codec::Codec`]: it detects the
 //! `V5_CFV2` container signature, lists catalogued logical streams, classifies
@@ -97,6 +97,7 @@ mod value_block;
 mod variant;
 mod visualization_table;
 mod wire;
+mod writer;
 
 #[doc(hidden)]
 pub mod fuzz;
