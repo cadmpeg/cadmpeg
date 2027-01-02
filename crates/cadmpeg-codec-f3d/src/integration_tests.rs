@@ -38,6 +38,7 @@ mod failed_feature_states;
 mod feature_input_geometry;
 mod fillet_set_laws;
 mod flange_heights;
+mod flange_widths;
 mod fold_line_angles;
 mod full_native;
 mod fusion_assembly_constraints;

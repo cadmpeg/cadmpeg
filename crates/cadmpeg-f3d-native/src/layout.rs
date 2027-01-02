@@ -2068,6 +2068,30 @@ pub(crate) mod edge_flange_full_edge_wrapper {
     pub(crate) const MEMBER_COUNT_VALUE: u32 = 0x0000_0001;
 }
 
+/// Byte offsets for the `edge_flange_symmetric_wrapper` record.
+///
+/// Spec §3.1. Record length 82 B.
+///
+/// ```text
+/// Offsets are relative to the indexed header with compact local references. An inline-type reference width shifts the following fields.
+/// ```
+pub(crate) mod edge_flange_symmetric_wrapper {
+    /// Stated value of `member_count` (`u32`). Spec §3.1.
+    pub(crate) const MEMBER_COUNT_VALUE: u32 = 0x0000_0002;
+}
+
+/// Byte offsets for the `edge_flange_two_side_wrapper` record.
+///
+/// Spec §3.1. Record length 92 B.
+///
+/// ```text
+/// Offsets are relative to the indexed header with compact local references. An inline-type reference width shifts the following fields.
+/// ```
+pub(crate) mod edge_flange_two_side_wrapper {
+    /// Stated value of `member_count` (`u32`). Spec §3.1.
+    pub(crate) const MEMBER_COUNT_VALUE: u32 = 0x0000_0003;
+}
+
 /// Byte offsets for the `sheet_metal_contour_short_prefix` record.
 ///
 /// Spec §3.1.

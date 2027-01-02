@@ -15330,6 +15330,21 @@ Parsed by:
 | 23 | 4 | `radius_control_code` | `u32` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. · value `2` |
 | 27 | 4 | `radius_zero` | `bytes[4]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
 
+## `edge_flange_reference_side_v3`
+
+Spec §3.1 · layout: byte offsets · size: 14 B
+
+Offsets are relative to the reference-side discriminator. The result count follows this block.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `reference_side` | `u32` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. · value `4` |
+| 4 | 2 | `side_zero` | `bytes[2]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
+| 6 | 8 | `radius_control` | `f64` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
+
 ## `edge_flange_reference_groups_short`
 
 Spec §3.1 · layout: byte offsets · size: 12 B
@@ -15409,6 +15424,57 @@ Parsed by:
 | 50 | 11 | `nested` | `bytes[11]` | little | spec | The full-edge wrapper has the same type and version |
 | 61 | 1 | `closing_zero` | `u8` | little | spec | The full-edge wrapper has the same type and version · value `0` |
 | 62 | 11 | `owner_scope` | `bytes[11]` | little | spec | The full-edge wrapper has the same type and version |
+
+## `edge_flange_symmetric_wrapper`
+
+Spec §3.1 · layout: byte offsets · size: 82 B
+
+Offsets are relative to the indexed header with compact local references. An inline-type reference width shifts the following fields.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/sheet_metal/edge.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 11 | 10 | `zero_prefix` | `bytes[10]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 21 | 11 | `symmetric_owner` | `bytes[11]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 32 | 2 | `null_side_owners` | `bytes[2]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 34 | 4 | `member_count` | `u32` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version · value `2` |
+| 38 | 4 | `control` | `u32` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version · value `1` |
+| 42 | 11 | `main_group` | `bytes[11]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 53 | 4 | `null_bounds` | `bytes[4]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 57 | 2 | `padding` | `bytes[2]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 59 | 11 | `nested` | `bytes[11]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 70 | 1 | `closing_zero` | `u8` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version · value `0` |
+| 71 | 11 | `owner_scope` | `bytes[11]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+
+## `edge_flange_two_side_wrapper`
+
+Spec §3.1 · layout: byte offsets · size: 92 B
+
+Offsets are relative to the indexed header with compact local references. An inline-type reference width shifts the following fields.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/sheet_metal/edge.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 11 | 10 | `zero_prefix` | `bytes[10]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 21 | 1 | `null_symmetric_owner` | `bytes[1]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 22 | 11 | `first_side_owner` | `bytes[11]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 33 | 11 | `second_side_owner` | `bytes[11]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 44 | 4 | `member_count` | `u32` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version · value `3` |
+| 48 | 4 | `control` | `u32` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version · value `1` |
+| 52 | 11 | `main_group` | `bytes[11]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 63 | 4 | `null_bounds` | `bytes[4]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 67 | 2 | `padding` | `bytes[2]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 69 | 11 | `nested` | `bytes[11]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
+| 80 | 1 | `closing_zero` | `u8` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version · value `0` |
+| 81 | 11 | `owner_scope` | `bytes[11]` | little | spec | The symmetric wrapper and the two-side wrapper have the same type and version |
 
 ## `edge_flange_v7_prefix`
 

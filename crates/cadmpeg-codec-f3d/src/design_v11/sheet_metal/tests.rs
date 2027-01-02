@@ -559,43 +559,25 @@ fn a_flange_on_several_groups_states_one_set_only_where_the_state_holds_every_gr
 
 #[test]
 fn the_width_of_an_edge_flange_follows_its_mode() {
-    let setback = |value| mm(value, NonNegativeLength::new);
     for (mode, edges, owners, width) in [
         (
             "symmetric",
             1,
             vec![40],
             FlangeWidth::Centered {
-                width: length_mm(1.0),
-            },
-        ),
-        (
-            "two_sides",
-            1,
-            vec![40, 50],
-            FlangeWidth::FromEnds {
-                first: setback(1.0),
-                second: setback(2.0),
+                width: length_mm(2.0),
             },
         ),
         (
             "symmetric_per_edge",
             2,
             vec![40, 50],
-            FlangeWidth::CenteredPerEdge(vec![length_mm(1.0), length_mm(2.0)]),
-        ),
-        (
-            "two_sides_per_edge",
-            2,
-            vec![40, 50, 60, 70],
-            FlangeWidth::PerEdge(vec![
-                [length_mm(1.0), length_mm(2.0)],
-                [length_mm(3.0), length_mm(4.0)],
-            ]),
+            FlangeWidth::CenteredPerEdge(vec![length_mm(2.0), length_mm(4.0)]),
         ),
     ] {
         let stated = flange_document(flange_scope(flange_operation(mode, edges, &owners))).stated();
         assert!(stated.complete(), "{mode}");
+        assert!(stated.noted(F3dLossCode::EdgeWidthFromMiddleAssumed));
         assert_eq!(flange(&stated).width, Some(width));
     }
     let stated = flange_document(flange_scope(flange_operation("symmetric", 1, &[80]))).stated();

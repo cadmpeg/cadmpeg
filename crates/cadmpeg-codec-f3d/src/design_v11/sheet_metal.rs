@@ -42,7 +42,8 @@ use cadmpeg_f3d_native::records::feature::sheet_metal::contour::{
 };
 use cadmpeg_f3d_native::records::feature::sheet_metal::convert::DesignConvertOperation;
 use cadmpeg_f3d_native::records::feature::sheet_metal::edge::{
-    DesignEdgeFlangeScope, DesignReferenceEdgeFlange, DesignReferenceFlangeEdge,
+    DesignEdgeFlangeScope, DesignFlangeEdgeSpan, DesignReferenceEdgeFlange,
+    DesignReferenceFlangeEdge,
 };
 use cadmpeg_f3d_native::records::feature::sheet_metal::fold::{
     DesignBendLine, DesignRefoldOperation, DesignUnfoldOperation,
@@ -63,6 +64,7 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 mod contour;
 mod reliefs;
 pub(super) mod seams;
+mod width;
 
 struct StoredRule<'a> {
     name: Option<&'a str>,
@@ -586,17 +588,7 @@ impl<'a> EdgeFlange<'a> {
     ) -> Option<FlangeWidth> {
         let width = match &self.frame {
             Frame::Classed(stored) => classed_width(stored, native_options, source),
-            Frame::References(edges)
-                if !edges.is_empty()
-                    && edges.iter().all(DesignReferenceFlangeEdge::spans_full_edge)
-                    && EDGE_WIDTHS.iter().all(|role| source.held(role).is_empty()) =>
-            {
-                Some(FlangeWidth::Full)
-            }
-            Frame::References(edges) => {
-                bounded_width(edges, native_options, source);
-                None
-            }
+            Frame::References(edges) => reference_width(edges, native_options, source),
             Frame::Unread => None,
         };
         if width.is_none() {
@@ -611,42 +603,32 @@ fn classed_width(
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> Option<FlangeWidth> {
-    let mut read = |record: u32| {
-        let length = length(record, source);
-        if length.is_none() {
-            source.unstated("a value of the width");
-        }
-        length
-    };
     Some(match stored.selection.shape() {
         DesignEdgeFlangeShape::FullEdge { .. } => FlangeWidth::Full,
-        DesignEdgeFlangeShape::Symmetric { owner, .. } => FlangeWidth::Centered {
-            width: read(*owner),
-        },
-        DesignEdgeFlangeShape::SymmetricPerEdge(edges) => {
-            FlangeWidth::CenteredPerEdge(edges.iter().map(|edge| read(edge.owners)).collect())
+        DesignEdgeFlangeShape::Symmetric { owner, .. } => {
+            width::symmetric(vec![*owner], native_options, source)
         }
-        DesignEdgeFlangeShape::TwoSides { owners, .. } => {
-            let [first, second] = owners.map(|record| {
-                let setback = source.scalar(record, Quantity::LENGTH, |value| {
-                    NonNegativeLength::new(value * MM_PER_CM)
-                });
-                if setback.is_none() {
-                    source.unstated("a value of the width");
-                }
-                setback
-            });
-            FlangeWidth::FromEnds { first, second }
+        DesignEdgeFlangeShape::SymmetricPerEdge(edges) => {
+            let owners = edges.iter().map(|edge| edge.owners).collect();
+            width::symmetric(owners, native_options, source)
+        }
+        DesignEdgeFlangeShape::TwoSides { edges, owners } => {
+            let edges = edges
+                .iter()
+                .map(|edge| (edge.group_record_index.get(), *owners))
+                .collect::<Vec<_>>();
+            return width::two_sides(&edges, native_options, source);
         }
         DesignEdgeFlangeShape::TwoSidesPerEdge {
             edges,
             source: DesignEdgeFlangeWidthParameterSource::EdgeWidth,
-        } => FlangeWidth::PerEdge(
-            edges
+        } => {
+            let edges = edges
                 .iter()
-                .map(|edge| edge.owners.map(&mut read))
-                .collect(),
-        ),
+                .map(|edge| (edge.edge.group_record_index.get(), edge.owners))
+                .collect::<Vec<_>>();
+            return width::two_sides(&edges, native_options, source);
+        }
         DesignEdgeFlangeShape::TwoSidesPerEdge {
             edges,
             source: DesignEdgeFlangeWidthParameterSource::EdgeOffset,
@@ -656,6 +638,62 @@ fn classed_width(
             return None;
         }
     })
+}
+
+fn reference_width(
+    edges: &[DesignReferenceFlangeEdge],
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) -> Option<FlangeWidth> {
+    if edges.is_empty() {
+        return None;
+    }
+    let spans = edges
+        .iter()
+        .map(DesignReferenceFlangeEdge::span)
+        .collect::<Vec<_>>();
+    if spans
+        .iter()
+        .all(|span| *span == Some(DesignFlangeEdgeSpan::FullEdge))
+    {
+        return EDGE_WIDTHS
+            .iter()
+            .all(|role| source.held(role).is_empty())
+            .then_some(FlangeWidth::Full);
+    }
+    let owners = spans
+        .iter()
+        .map(|span| match span {
+            Some(DesignFlangeEdgeSpan::Symmetric(owner)) => Some(*owner),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>();
+    if let Some(owners) = owners {
+        return Some(width::symmetric(owners, native_options, source));
+    }
+    let sides = edges
+        .iter()
+        .zip(&spans)
+        .map(|(edge, span)| match span {
+            Some(DesignFlangeEdgeSpan::TwoSides(owners)) => {
+                Some((edge.group.as_ref()?.value, *owners))
+            }
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>();
+    if let Some(sides) = sides {
+        return width::two_sides(&sides, native_options, source);
+    }
+    let has_distances = spans.iter().flatten().any(|span| {
+        matches!(
+            span,
+            DesignFlangeEdgeSpan::Symmetric(_) | DesignFlangeEdgeSpan::TwoSides(_)
+        )
+    });
+    if !has_distances {
+        bounded_width(edges, native_options, source);
+    }
+    None
 }
 
 fn offset_option(

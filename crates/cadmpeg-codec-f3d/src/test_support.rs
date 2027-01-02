@@ -36,6 +36,7 @@ pub(crate) mod cut_paste;
 pub(crate) mod design_facts;
 pub(crate) mod direction_frame;
 pub(crate) mod flange_height_fixture;
+pub(crate) mod flange_width_fixture;
 pub(crate) mod fold_fixture;
 pub(crate) mod hem_fixture;
 pub(crate) mod inline_mesh_fixture;

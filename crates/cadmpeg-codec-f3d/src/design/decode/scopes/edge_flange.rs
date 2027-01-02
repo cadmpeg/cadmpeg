@@ -8,9 +8,12 @@ use crate::layout::edge_flange_reference_groups_short as short_groups;
 use crate::layout::edge_flange_reference_groups_wide as wide_groups;
 use crate::layout::edge_flange_reference_prologue as prologue;
 use crate::layout::edge_flange_reference_side_short as short_side;
+use crate::layout::edge_flange_reference_side_v3 as v3_side;
 use crate::layout::edge_flange_reference_side_v7 as v7_side;
 use crate::layout::edge_flange_reference_side_wide as wide_side;
+use crate::layout::edge_flange_symmetric_wrapper as symmetric_layout;
 use crate::layout::edge_flange_two_offset_wrapper as wrapper_layout;
+use crate::layout::edge_flange_two_side_wrapper as two_side_layout;
 use crate::layout::edge_flange_v7_prefix as v7_prefix;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -78,6 +81,15 @@ fn member(scope: &DesignParameterScope, reference: Option<&Located<u32>>) -> Opt
         .then_some(())
 }
 
+/// The form of the block that starts at the reference-side discriminator.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    VersionThree,
+    Short,
+    Wide,
+    VersionSeven,
+}
+
 struct Candidate<'a> {
     operation: DesignReferenceEdgeFlange,
     wrappers: View<'a>,
@@ -91,9 +103,8 @@ fn candidate<'a>(
     mut view: View<'a>,
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
-    wide_radius: bool,
+    side: Side,
     wide_group: bool,
-    version_seven: bool,
 ) -> Option<Candidate<'a>> {
     let start = view.position();
     let bend_position = word(&mut view)?;
@@ -113,16 +124,17 @@ fn candidate<'a>(
     let height_owner = local(&mut view, types)?.into_target();
     member(scope, angle_owner.as_ref())?;
     member(scope, height_owner.as_ref())?;
-    let (side_padding, radius_padding) = if wide_radius {
-        (
-            wide_side::RADIUS_CONTROL - wide_side::SIDE_ZERO,
-            wide_side::LEN - wide_side::RADIUS_ZERO,
-        )
-    } else {
-        (
+    let version_seven = side == Side::VersionSeven;
+    let (side_padding, radius_padding) = match side {
+        Side::VersionThree => (v3_side::RADIUS_CONTROL - v3_side::SIDE_ZERO, 0),
+        Side::Short => (
             short_side::RADIUS_CONTROL - short_side::SIDE_ZERO,
             short_side::LEN - short_side::RADIUS_ZERO,
-        )
+        ),
+        Side::Wide | Side::VersionSeven => (
+            wide_side::RADIUS_CONTROL - wide_side::SIDE_ZERO,
+            wide_side::LEN - wide_side::RADIUS_ZERO,
+        ),
     };
     if view.u32_le()? != short_side::REFERENCE_SIDE_VALUE {
         return None;
@@ -221,15 +233,41 @@ fn edge_wrapper(
     for (start, end) in records.frames(index) {
         let read = || -> Option<_> {
             let mut view = View::over_retained(bytes).child(start, end)?;
-            view.skip(wrapper_layout::ZERO_PREFIX)?;
+            view.skip(symmetric_layout::ZERO_PREFIX)?;
             zeros(
                 &mut view,
-                wrapper_layout::MEMBER_COUNT - wrapper_layout::ZERO_PREFIX,
+                symmetric_layout::SYMMETRIC_OWNER - symmetric_layout::ZERO_PREFIX,
             )?;
+            let symmetric_owner = local(&mut view, types)?.into_target();
+            let first_side_owner = local(&mut view, types)?.into_target();
+            let second_side_owner = local(&mut view, types)?.into_target();
             let count = word(&mut view)?;
-            let full_edge = match (count.value, view.u32_le()?) {
-                (wrapper_layout::MEMBER_COUNT_VALUE, wrapper_layout::CONTROL_VALUE) => false,
-                (full_layout::MEMBER_COUNT_VALUE, full_layout::CONTROL_VALUE) => true,
+            let sides = [
+                symmetric_owner.is_some(),
+                first_side_owner.is_some(),
+                second_side_owner.is_some(),
+            ];
+            let bounded = match (count.value, view.u32_le()?, sides) {
+                (
+                    wrapper_layout::MEMBER_COUNT_VALUE,
+                    wrapper_layout::CONTROL_VALUE,
+                    [false, false, false],
+                ) => true,
+                (
+                    full_layout::MEMBER_COUNT_VALUE,
+                    full_layout::CONTROL_VALUE,
+                    [false, false, false],
+                )
+                | (
+                    symmetric_layout::MEMBER_COUNT_VALUE,
+                    symmetric_layout::CONTROL_VALUE,
+                    [true, false, false],
+                )
+                | (
+                    two_side_layout::MEMBER_COUNT_VALUE,
+                    two_side_layout::CONTROL_VALUE,
+                    [false, true, true],
+                ) => false,
                 _ => return None,
             };
             let group = local(&mut view, types)?.into_target();
@@ -240,17 +278,19 @@ fn edge_wrapper(
             }
             let first_boundary = local(&mut view, types)?.into_target();
             let second_boundary = local(&mut view, types)?.into_target();
-            let first_owner = local(&mut view, types)?.into_target();
-            let second_owner = local(&mut view, types)?.into_target();
+            let first_offset_owner = local(&mut view, types)?.into_target();
+            let second_offset_owner = local(&mut view, types)?.into_target();
             let bounds = [
                 &first_boundary,
                 &second_boundary,
-                &first_owner,
-                &second_owner,
+                &first_offset_owner,
+                &second_offset_owner,
             ];
-            if full_edge && bounds.into_iter().any(Option::is_some) {
+            if !bounded && bounds.into_iter().any(Option::is_some) {
                 return None;
             }
+            let first_owner = first_offset_owner.or(symmetric_owner).or(first_side_owner);
+            let second_owner = second_offset_owner.or(second_side_owner);
             let padding = match view.u8()? {
                 0 => 1,
                 1 => 2,
@@ -264,7 +304,12 @@ fn edge_wrapper(
             {
                 return None;
             }
-            for reference in bounds {
+            for reference in [
+                &first_boundary,
+                &second_boundary,
+                &first_owner,
+                &second_owner,
+            ] {
                 member(scope, reference.as_ref())?;
             }
             Some(DesignReferenceFlangeEdge {
@@ -308,7 +353,7 @@ pub(super) fn bind(
         let Some(version) = types.version_of(scope.record_index, OPERATION_GUID) else {
             continue;
         };
-        if !matches!(version, 4 | 6 | 7) {
+        if !matches!(version, 3 | 4 | 6 | 7) {
             continue;
         }
         let Some((start, end)) = usize::try_from(scope.byte_offset())
@@ -320,6 +365,16 @@ pub(super) fn bind(
         let Some(frame) = View::over_retained(bytes).child(start, end) else {
             continue;
         };
+        let forms: &[(Side, bool)] = match version {
+            3 => &[(Side::VersionThree, false)],
+            7 => &[(Side::VersionSeven, false), (Side::VersionSeven, true)],
+            _ => &[
+                (Side::Short, false),
+                (Side::Short, true),
+                (Side::Wide, false),
+                (Side::Wide, true),
+            ],
+        };
         let mut found = None;
         let mut ambiguous = false;
         for at in start..end {
@@ -327,15 +382,8 @@ pub(super) fn bind(
             if view.seek(at).is_none() {
                 continue;
             }
-            for (wide_radius, wide_group) in
-                [(false, false), (false, true), (true, false), (true, true)]
-            {
-                if version == 7 && !wide_radius {
-                    continue;
-                }
-                if let Some(candidate) =
-                    candidate(view, scope, types, wide_radius, wide_group, version == 7)
-                {
+            for (side, wide_group) in forms {
+                if let Some(candidate) = candidate(view, scope, types, *side, *wide_group) {
                     if found.replace(candidate).is_some() {
                         ambiguous = true;
                     }
