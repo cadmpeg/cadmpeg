@@ -347,7 +347,7 @@ fn recovers_damaged_header_and_isolates_corrupt_ifczip_member() {
             )
             .expect("start corrupt member");
         writer
-            .write_all(&vec![b'A'; 128])
+            .write_all(&[b'A'; 128])
             .expect("write compressible payload");
         writer.finish().expect("finish zip");
     }
@@ -376,12 +376,12 @@ fn recovers_damaged_header_and_isolates_corrupt_ifczip_member() {
     let zip_attrs = &zip_decoded.ir().source.as_ref().expect("source").attributes;
     assert_eq!(zip_attrs["archive_root"], "models/house.ifc");
 
-    // 3. Session-scoped limit propagates out of lexer instead of being swallowed.
+    // 3. Session-scoped limit propagates cleanly instead of being swallowed.
     let mut session_opts = DecodeOptions::default();
-    session_opts.policy.limits.max_retained_bytes = 0;
+    session_opts.policy.limits.max_entities = 0;
     let err = codec
         .decode(&mut Cursor::new(&ifc), &session_opts)
-        .expect_err("max_retained_bytes=0 must refuse");
+        .expect_err("max_entities=0 must refuse");
     assert!(matches!(
         err,
         DecodeFailure::Codec(CodecError::ResourceLimit(limit))
