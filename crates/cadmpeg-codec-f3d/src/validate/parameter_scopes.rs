@@ -499,14 +499,36 @@ pub(super) fn validate_parameter_scopes(
         let split_face_link = scope.split_face_operation().is_none_or(|operation| {
             operation.scope_offsets_valid(scope.byte_offset(), scope.reference_count_offset())
                 && operation.carrier_frame.is_none_or(|frame| {
-                    operation.direction_reference.local_record_index().is_some_and(|record_index| {
-                        records_by_index.get(&(native_stream, record_index)).is_some_and(|header| header.byte_offset == frame.primary_offset)
-                            && stream_types.get(u64::from(record_index)).is_some_and(|(guid, version)| {
-                                guid.eq_ignore_ascii_case(records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID) && version == frame.version
-                            })
-                            && sole_row(type_table(&native.design_types, native_stream).into_iter().map(|row| &**row).enumerate(), u64::from(record_index)).is_some()
-                            && native.design_record_headers.iter().filter(|header| design_stream(&header.id) == native_stream && header.byte_offset > frame.primary_offset).map(|header| header.byte_offset).min().is_none_or(|next| frame.end_offset <= next)
-                    })
+                    operation
+                        .direction_reference
+                        .local_record_index()
+                        .is_some_and(|record_index| {
+                            records_by_index
+                                .get(&(native_stream, record_index))
+                                .is_some_and(|header| header.byte_offset == frame.primary_offset)
+                                && stream_types.version_of(
+                                    record_index,
+                                    records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
+                                ) == Some(frame.version)
+                                && sole_row(
+                                    type_table(&native.design_types, native_stream)
+                                        .into_iter()
+                                        .map(|row| &**row)
+                                        .enumerate(),
+                                    u64::from(record_index),
+                                )
+                                .is_some()
+                                && native
+                                    .design_record_headers
+                                    .iter()
+                                    .filter(|header| {
+                                        design_stream(&header.id) == native_stream
+                                            && header.byte_offset > frame.primary_offset
+                                    })
+                                    .map(|header| header.byte_offset)
+                                    .min()
+                                    .is_none_or(|next| frame.end_offset <= next)
+                        })
                 })
         });
         let offset_faces_link = match scope.payload() {

@@ -818,3 +818,128 @@ fn inline_parasolid_assembly_reports_external_components_not_opened() {
         loss.message
     );
 }
+
+/// An assembly whose occurrences are hand-built around one placement.
+fn assembly_with_states(component: Option<Vec<u8>>) -> Vec<u8> {
+    use crate::test_support::test_occurrences::{objects, section, COMPONENT};
+    use crate::test_support::test_sections::segmented_payload;
+
+    let mut objects = objects(&placement_with_translation(FRAME_UUID, [1.0, 2.0, 3.0]));
+    if let Some(component) = component {
+        objects[COMPONENT] = component;
+    }
+    prt_with_named_payloads(&[
+        (
+            "/Root/UG_PART/UG_PART",
+            segmented_payload(&[(6, 6, section(&objects))]),
+        ),
+        (
+            "/Root/FastLoad/Structure",
+            fastload_structure_with_one_use(FRAME_UUID, PROTOTYPE),
+        ),
+    ])
+}
+
+#[test]
+fn an_assembly_states_which_components_it_suppresses() {
+    use crate::test_support::assert_valid_ir;
+    use crate::test_support::test_occurrences::{component, Occurrence};
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::design::selection::StepRef;
+
+    let result = decode(assembly_with_states(None));
+    assert_valid_ir(result.ir());
+    let [occurrence] = component_occurrences(&result)[..] else {
+        panic!("one occurrence");
+    };
+    assert_eq!(occurrence.suppressed, Some(false));
+    let [below] = occurrence.overrides.as_slice() else {
+        panic!("one override");
+    };
+    assert_eq!((below.suppressed, below.transform), (Some(true), None));
+    // The object ID that the instance has in the file of the component.
+    let [step] = below.path.0.as_slice() else {
+        panic!("one step");
+    };
+    let StepRef::Native(name) = &step.occurrence else {
+        panic!("the document does not hold the instance");
+    };
+    assert_eq!(
+        name.value,
+        NativeNameValue::Text(cadmpeg_core::nonblank_literal!("6"))
+    );
+    assert!(!has_loss(&result, NxLossCode::AssemblySuppressionUnread));
+    assert!(!has_loss(
+        &result,
+        NxLossCode::AssemblyOverrideNotTransferred
+    ));
+
+    let suppressed = Occurrence {
+        state: [1, 1],
+        ..component()
+    };
+    let result = decode(assembly_with_states(Some(suppressed.bytes())));
+    assert_eq!(component_occurrences(&result)[0].suppressed, Some(true));
+
+    let unknown = Occurrence {
+        state: [0, 1],
+        ..component()
+    };
+    let result = decode(assembly_with_states(Some(unknown.bytes())));
+    assert_eq!(component_occurrences(&result)[0].suppressed, None);
+    assert!(has_loss(&result, NxLossCode::AssemblySuppressionUnread));
+}
+
+#[test]
+fn a_component_with_two_states_has_none_and_a_loss() {
+    use crate::test_support::test_occurrences::{
+        objects, occurrence, section, Occurrence, To, INSTANCE, ROOT, SECOND_BELOW,
+    };
+    use crate::test_support::test_sections::segmented_payload;
+
+    let mut objects = objects(&placement_with_translation(FRAME_UUID, [1.0, 2.0, 3.0]));
+    // A second occurrence of the same instance, which is suppressed.
+    objects[SECOND_BELOW] = Occurrence {
+        state: [1, 1],
+        ..occurrence(
+            SECOND_BELOW,
+            To::Null,
+            To::Object(ROOT),
+            To::Object(INSTANCE),
+        )
+    }
+    .bytes();
+    let result = decode(prt_with_named_payloads(&[
+        (
+            "/Root/UG_PART/UG_PART",
+            segmented_payload(&[(6, 6, section(&objects))]),
+        ),
+        (
+            "/Root/FastLoad/Structure",
+            fastload_structure_with_one_use(FRAME_UUID, PROTOTYPE),
+        ),
+    ]));
+    assert_eq!(component_occurrences(&result)[0].suppressed, None);
+    assert!(has_loss(&result, NxLossCode::AssemblySuppressionUnread));
+}
+
+#[test]
+fn two_sections_of_occurrences_give_no_state_and_a_loss() {
+    use crate::test_support::test_occurrences::{objects, section};
+    use crate::test_support::test_sections::segmented_payload;
+
+    let placed = objects(&placement_with_translation(FRAME_UUID, [1.0, 2.0, 3.0]));
+    let result = decode(prt_with_named_payloads(&[
+        (
+            "/Root/UG_PART/UG_PART",
+            segmented_payload(&[(6, 6, section(&placed)), (7, 6, section(&objects(b"")))]),
+        ),
+        (
+            "/Root/FastLoad/Structure",
+            fastload_structure_with_one_use(FRAME_UUID, PROTOTYPE),
+        ),
+    ]));
+    assert_eq!(component_occurrences(&result)[0].suppressed, None);
+    assert!(has_loss(&result, NxLossCode::AssemblySuppressionUnread));
+    assert!(has_loss(&result, NxLossCode::FamilyLinkUnread));
+}

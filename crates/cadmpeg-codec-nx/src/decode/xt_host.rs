@@ -41,6 +41,7 @@ pub(super) const NX_PROFILES: XtProfiles<'static> = XtProfiles::new(
 );
 
 use super::current_bodies::{RecordSelection, StatedColors};
+use super::materials::{attach_materials, part_materials, PartMaterials};
 use super::selection::{
     apply_preselected_active_body_selection, bodies_of_streams, body_preselection,
     has_plain_beside_partition_streams, model_record_colors, model_record_streams,
@@ -77,6 +78,7 @@ pub(super) struct NxXtHost<'a, 'scan> {
     record_selection: Option<RecordSelection>,
     body_colors: BTreeMap<BodyId, Color>,
     face_colors: BTreeMap<FaceId, Option<Color>>,
+    materials: Option<PartMaterials>,
     selection_applied: bool,
     pruned_streams: bool,
     carriers_unpruned: bool,
@@ -108,6 +110,7 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
             record_selection: None,
             body_colors: BTreeMap::new(),
             face_colors: BTreeMap::new(),
+            materials: None,
             selection_applied: false,
             pruned_streams: false,
             carriers_unpruned: false,
@@ -370,6 +373,7 @@ impl XtHostHooks for NxXtHost<'_, '_> {
             lineage,
         )?);
         self.name_colored(parsed)?;
+        self.materials = part_materials(&self.scan.container, &self.scan.streams)?;
         let mut precomputed_facts = self
             .native_model
             .as_mut()
@@ -500,7 +504,11 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         self.history = history;
         self.given_up.extend(given_up);
         self.attach_xt_attributes(ir, annotations)?;
-        attach_stated_colors(ir, annotations, &self.body_colors, &self.face_colors)
+        attach_stated_colors(ir, annotations, &self.body_colors, &self.face_colors)?;
+        if let Some(materials) = &self.materials {
+            attach_materials(ctx, ir, annotations, materials, &mut self.attach_losses)?;
+        }
+        Ok(())
     }
 
     fn retain_stream_data(

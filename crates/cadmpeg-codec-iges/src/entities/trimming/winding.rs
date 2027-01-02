@@ -386,12 +386,7 @@ fn nurbs_span_parameters(knots: &[f64], range: [f64; 2], default_steps: u32) -> 
             .map_or(1_usize, |steps| steps.clamp(1, max_steps_per_span)),
     )
     .unwrap_or(1);
-    let steps_per_span_usize = usize::try_from(steps_per_span).unwrap_or(4);
-    let capacity = span_count
-        .checked_mul(steps_per_span_usize)
-        .and_then(|n| n.min(MAX_CURVED_SAMPLES).checked_add(1))
-        .unwrap_or(MAX_CURVED_SAMPLES);
-    let mut parameters = Vec::with_capacity(capacity);
+    let mut parameters = Vec::new();
     parameters.push(range[0]);
     for pair in breaks.windows(2) {
         for step in 1..=steps_per_span {
@@ -678,7 +673,8 @@ impl AffineNurbsPlane {
         }
         let u_deg_f = f64::from(nurbs.u_degree());
         let v_deg_f = f64::from(nurbs.v_degree());
-        let mut du_grev = Vec::with_capacity(u_count);
+        let mut du_grev = Vec::new();
+        du_grev.try_reserve_exact(u_count).ok()?;
         for i in 0..u_count {
             let start = i.checked_add(1)?;
             let end = i.checked_add(u_deg)?;
@@ -689,7 +685,8 @@ impl AffineNurbsPlane {
             }
             du_grev.push(offset);
         }
-        let mut dv_grev = Vec::with_capacity(v_count);
+        let mut dv_grev = Vec::new();
+        dv_grev.try_reserve_exact(v_count).ok()?;
         for j in 0..v_count {
             let start = j.checked_add(1)?;
             let end = j.checked_add(v_deg)?;
@@ -959,7 +956,10 @@ fn invert_model_points_on_solved(
                         .filter(|span| *span > 0.0)
                         .or_else(|| stated[1].map(|[a, b]| (b - a).abs())),
                 ];
-                let mut uvs = Vec::with_capacity(points.len());
+                let mut uvs = Vec::new();
+                if uvs.try_reserve_exact(points.len()).is_err() {
+                    return Ok(None);
+                }
                 for &point in points {
                     if !point.is_finite() {
                         return Ok(None);
@@ -987,8 +987,13 @@ fn invert_model_points_on_solved(
             let knots = knot_domains(nurbs);
             let domains = [knots[0].or(stated[0]), knots[1].or(stated[1])];
             let domain_spans = domains.map(|domain| domain.map(|[a, b]| (b - a).abs()));
-            let mut uvs = Vec::with_capacity(points.len());
-            let mut partials = Vec::with_capacity(points.len());
+            let mut uvs = Vec::new();
+            let mut partials = Vec::new();
+            if uvs.try_reserve_exact(points.len()).is_err()
+                || partials.try_reserve_exact(points.len()).is_err()
+            {
+                return Ok(None);
+            }
             let mut cache = cadmpeg_ir::eval::NurbsSurfaceNearPointCache::new(nurbs);
             let mut prev_point: Option<Point3> = None;
             let mut prev_uv: Option<Point2> = None;
@@ -1090,7 +1095,10 @@ fn invert_model_points_on_solved(
         | SolvedSurfaceGeometry::Sphere(_)
         | SolvedSurfaceGeometry::Torus(_) => {
             let domain_spans = stated.map(|bounds| bounds.map(|[a, b]| (b - a).abs()));
-            let mut uvs = Vec::with_capacity(points.len());
+            let mut uvs = Vec::new();
+            if uvs.try_reserve_exact(points.len()).is_err() {
+                return Ok(None);
+            }
             for &point in points {
                 let Some(parameters) =
                     cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)
@@ -1217,7 +1225,10 @@ fn invert_model_points_on_surface(
                     .filter(|foot| foot.distance <= fit_tolerance)
                     .map(|foot| foot.parameters))
             };
-            let mut uvs = Vec::with_capacity(points.len());
+            let mut uvs = Vec::new();
+            if uvs.try_reserve_exact(points.len()).is_err() {
+                return Ok(None);
+            }
             let mut previous: Option<[FiniteReal; 2]> = None;
             for &point in points {
                 let mut found = match previous {
@@ -1270,7 +1281,8 @@ fn unwrap_recovered_uv(
     closed_axes: [Option<f64>; 2],
     domain_spans: [Option<f64>; 2],
 ) -> Option<Vec<[f64; 2]>> {
-    let mut unwrapped: Vec<[f64; 2]> = Vec::with_capacity(raw_uvs.len());
+    let mut unwrapped: Vec<[f64; 2]> = Vec::new();
+    unwrapped.try_reserve_exact(raw_uvs.len()).ok()?;
     let mut offsets = [0.0_f64; 2];
     for uv in raw_uvs {
         let mut current = [uv[0] + offsets[0], uv[1] + offsets[1]];
@@ -1423,7 +1435,10 @@ fn degenerate_pole_recovered_area(
         return Ok(None);
     };
     let ring_len = ring_points.len();
-    let mut is_pole: Vec<Option<usize>> = Vec::with_capacity(ring_len);
+    let mut is_pole: Vec<Option<usize>> = Vec::new();
+    if is_pole.try_reserve_exact(ring_len).is_err() {
+        return Ok(None);
+    }
     for &point in ring_points {
         let mut best: Option<(usize, f64)> = None;
         for (idx, &(_, anchor)) in poles.iter().enumerate() {
@@ -1796,7 +1811,8 @@ fn unwrap_periodic_parameter_image(
     if !spans.iter().all(|span| span.is_finite()) {
         return None;
     }
-    let mut unwrapped: Vec<[f64; 2]> = Vec::with_capacity(points.len());
+    let mut unwrapped: Vec<[f64; 2]> = Vec::new();
+    unwrapped.try_reserve_exact(points.len()).ok()?;
     let mut offsets = [0.0_f64; 2];
     let mut shifted = false;
     for &point in points {

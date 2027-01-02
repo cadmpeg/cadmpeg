@@ -73,6 +73,30 @@ pub(crate) fn ug_part_container(payload: Vec<u8>) -> crate::container::Container
 }
 
 pub(crate) fn prt_with_named_payloads(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    prt_with_bytes_behind_header(entries, &[])
+}
+
+/// A part with the counted record behind its HEADER directory. `words` gives
+/// words of the record by their places.
+pub(crate) fn prt_with_header_record(
+    entries: &[(&str, Vec<u8>)],
+    words: &[(usize, u16)],
+    description: &[u8],
+) -> Vec<u8> {
+    use crate::layout::part_header_record as record;
+
+    let mut bytes = vec![0; record::LEN];
+    bytes[..2].copy_from_slice(&record::WORD_COUNT_VALUE.to_le_bytes());
+    for (at, value) in words {
+        bytes[*at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[record::DESCRIPTION..][..description.len()].copy_from_slice(description);
+    // The checksum of the region, which the reader compares and reports.
+    bytes.extend([0; 4]);
+    prt_with_bytes_behind_header(entries, &bytes)
+}
+
+fn prt_with_bytes_behind_header(entries: &[(&str, Vec<u8>)], behind: &[u8]) -> Vec<u8> {
     let mut file = Vec::new();
     file.extend_from_slice(MAGIC);
     file.push(0x06);
@@ -92,6 +116,7 @@ pub(crate) fn prt_with_named_payloads(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
         spans.push(file.len());
         file.extend_from_slice(&[0; 16]);
     }
+    file.extend_from_slice(behind);
     for ((name, payload), span) in entries.iter().zip(spans) {
         let offset = file.len();
         if *name == "/Root/UG_PART/UG_PART" {

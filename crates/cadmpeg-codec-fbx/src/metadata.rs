@@ -2,7 +2,14 @@
 //! Autodesk FBX header, `GlobalSettings`, `Properties70`/`Properties60` lookup,
 //! and source-metadata attribute helpers.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::collections::BTreeMap;
 
@@ -239,19 +246,19 @@ pub(crate) fn find_fbx_property<'a>(
 ) -> Option<&'a [FbxProperty]> {
     if let Some(p70) = node.child("Properties70") {
         for p in p70.children_named("P") {
-            if p.properties.first().and_then(FbxProperty::as_str) == Some(target_name)
-                && p.properties.len() > 4
-            {
-                return Some(&p.properties[4..]);
+            if p.properties.first().and_then(FbxProperty::as_str) == Some(target_name) {
+                if let Some(rest) = p.properties.get(4..).filter(|rest| !rest.is_empty()) {
+                    return Some(rest);
+                }
             }
         }
     }
     if let Some(p60) = node.child("Properties60") {
         for p in p60.children_named("Property") {
-            if p.properties.first().and_then(FbxProperty::as_str) == Some(target_name)
-                && p.properties.len() > 3
-            {
-                return Some(&p.properties[3..]);
+            if p.properties.first().and_then(FbxProperty::as_str) == Some(target_name) {
+                if let Some(rest) = p.properties.get(3..).filter(|rest| !rest.is_empty()) {
+                    return Some(rest);
+                }
             }
         }
     }
@@ -260,10 +267,11 @@ pub(crate) fn find_fbx_property<'a>(
 
 pub(crate) fn find_vec3_property(node: &FbxNode, target_name: &str) -> Option<[f64; 3]> {
     let vals = find_fbx_property(node, target_name)?;
-    if vals.len() < 3 {
-        return None;
-    }
-    Some([vals[0].as_f64()?, vals[1].as_f64()?, vals[2].as_f64()?])
+    Some([
+        vals.first()?.as_f64()?,
+        vals.get(1)?.as_f64()?,
+        vals.get(2)?.as_f64()?,
+    ])
 }
 
 pub(crate) fn find_i32_property(node: &FbxNode, target_name: &str) -> Option<i32> {
