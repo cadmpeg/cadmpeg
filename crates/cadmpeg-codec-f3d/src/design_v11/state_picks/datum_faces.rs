@@ -174,7 +174,7 @@ impl FeatureWalker<'_, '_> {
             .iter()
             .map(|pick| {
                 let native = pick.resolved.is_none()
-                    && pick.context.is_none()
+                    && !self.is_elsewhere(pick)
                     && pick.target == (PickTarget::Native { within: None });
                 self.datum_recipe_faces(&stored, integer_native_record(pick).filter(|_| native)?)
             })

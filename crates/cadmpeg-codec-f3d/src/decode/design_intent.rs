@@ -2542,6 +2542,11 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &mut design.design_parameter_scopes,
         &design.design_body_recipe_operands,
     )?;
+    crate::design::decode::operands::limit_places::input_places::bind(
+        scan,
+        &mut design.design_parameter_scopes,
+        &design.design_placement_constructions,
+    )?;
     crate::history::extrude_target::absent_sketch::state(
         &mut design.design_parameter_scopes,
         cap_profiles,
@@ -2651,6 +2656,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     );
     losses.extend(crate::history::combine_tools::tool_occurrence_losses(
         &design.design_body_recipe_operands,
+        &design.design_parameter_scopes,
         &prereqs.design_component_naming_spaces,
         &prereqs.design_component_occurrences,
         products.occurrences,

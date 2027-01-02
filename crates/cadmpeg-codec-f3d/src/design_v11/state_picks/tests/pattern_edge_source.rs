@@ -2,10 +2,33 @@
 //! Cross-body rectangular pattern direction edge resolution tests.
 
 use cadmpeg_ir::design::ops::shared::PatternLayout;
-use cadmpeg_ir::design::selection::Members;
+use cadmpeg_ir::design::selection::{DefinitionRef, Members, PickContext, Picked};
 
 use super::*;
 
+/// Change the pick of the first direction of the pattern, the second feature.
+fn edit_direction(ir: &mut CadIr, edit: impl Fn(&mut Picked)) {
+    let FeatureOperation::Pattern(pattern) = &mut ir.design.features[1].definition.operation else {
+        panic!("expected pattern");
+    };
+    let PatternLayout::Linear(linear) = &mut pattern.layout else {
+        panic!("expected linear pattern");
+    };
+    let Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) =
+        &mut linear.first.direction.inputs[0].reference
+    else {
+        panic!("expected direction picks");
+    };
+    let Picks::Named(members) = &mut selection.picks else {
+        panic!("expected named pick");
+    };
+    let mut picks = members.as_slice().to_vec();
+    edit(&mut picks[0]);
+    *members = Members::new(picks).unwrap();
+}
+
+/// An edge of another component, whose component the context of the pick states,
+/// keeps the source that its operand names.
 #[test]
 fn a_pattern_direction_edge_uses_its_resolved_edge_source() {
     use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
@@ -105,19 +128,12 @@ fn a_pattern_direction_edge_uses_its_resolved_edge_source() {
         scope.id.clone(),
         "f3d:asset/Breps.BlobParts/BREP.own.smbh:asm-history#1".to_owned(),
     )]);
-    resolve(
-        &mut ir,
-        &records,
-        &definition,
-        &Inputs {
-            scope_histories: &scope_histories,
-            body_tails: &[],
-            bound_move_faces: &BTreeSet::new(),
-        },
-        &mut Vec::new(),
-        &mut Vec::new(),
-    )
-    .unwrap();
+    let mut in_context = ir.clone();
+    edit_direction(&mut in_context, |pick| {
+        pick.context = Some(PickContext::Definition(DefinitionRef::new(
+            definition.clone(),
+        )));
+    });
     let pick_resolved = |doc: &CadIr| {
         let FeatureOperation::Pattern(pattern) = &doc.design.features[1].definition.operation
         else {
@@ -136,12 +152,27 @@ fn a_pattern_direction_edge_uses_its_resolved_edge_source() {
         };
         picks.as_slice()[0].resolved.clone()
     };
-    assert_eq!(
-        pick_resolved(&ir),
-        Some(vec![EntityRef::Edge(
-            EdgeId::mint("f3d:brep/sib.smbh/brep:entity#31").unwrap()
-        )])
-    );
+    for ir in [&mut ir, &mut in_context] {
+        resolve(
+            ir,
+            &records,
+            &definition,
+            &Inputs {
+                scope_histories: &scope_histories,
+                body_tails: &[],
+                bound_move_faces: &BTreeSet::new(),
+            },
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            pick_resolved(ir),
+            Some(vec![EntityRef::Edge(
+                EdgeId::mint("f3d:brep/sib.smbh/brep:entity#31").unwrap()
+            )])
+        );
+    }
     assert!(
         unstored::pick_errors(&ir).is_empty(),
         "{:?}",
@@ -167,19 +198,7 @@ fn a_pattern_direction_edge_uses_its_resolved_edge_source() {
         ],
         Some((&prior_id, missing_topology)),
     );
-    if let FeatureOperation::Pattern(pattern) = &mut ir.design.features[1].definition.operation {
-        if let PatternLayout::Linear(linear) = &mut pattern.layout {
-            if let Some(cadmpeg_ir::design::construction::InputReference::Picks(sel)) =
-                &mut linear.first.direction.inputs[0].reference
-            {
-                if let Picks::Named(picks) = &mut sel.picks {
-                    let mut cleared = picks.as_slice().to_vec();
-                    cleared[0].resolved = None;
-                    *picks = Members::new(cleared).unwrap();
-                }
-            }
-        }
-    }
+    edit_direction(&mut ir, |pick| pick.resolved = None);
     resolve(
         &mut ir,
         &records,

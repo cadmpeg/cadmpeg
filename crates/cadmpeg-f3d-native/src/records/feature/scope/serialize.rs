@@ -102,6 +102,8 @@ impl Serialize for DesignParameterScope {
         emit_some!("group_profiles", self.group_profiles);
         emit_some!("operand_places", self.operand_places);
         emit_some!("combine_tool_entities", self.combine_tool_entities);
+        emit_some!("combine_tool_places", self.combine_tool_places);
+        emit_some!("input_places", self.input_places);
         emit!("id", &self.id);
         emit!("byte_offset", self.byte_offset);
         emit!("class_tag", self.class_tag.as_str());

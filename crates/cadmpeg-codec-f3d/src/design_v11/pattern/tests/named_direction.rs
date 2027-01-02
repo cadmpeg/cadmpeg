@@ -3,12 +3,17 @@
 
 use super::*;
 use crate::design_v11::body::tests::circular_spacing::{sketch_in, work_axis};
+use crate::design_v11::body::tests::datum_contexts::{body_context, with_body_contexts};
 use crate::design_v11::body::tests::mirror_plane_placement::{
     owner, placed_at, whole, with_part, PART_UUID, ROOT_UUID,
 };
 use crate::design_v11::body::tests::split_compact_selection::sketch_line;
 use crate::design_v11::body::tests::{circular_with, datum, picks, Stated};
+use crate::design_v11::extrude::tests::profile_place::place;
 use crate::test_support::origin_types::{axis_row, component_row, origin_design_types};
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::{
+    DesignInputPlaces, DesignProfilePlaces,
+};
 use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
 use cadmpeg_f3d_native::records::feature::patterns::{
     DesignCircularPatternAxis, DesignPatternAxisEntity,
@@ -675,4 +680,94 @@ fn a_circular_axis_states_the_component_that_holds_it() {
     let stated = across(scope, false, None, &["part", "second"]);
     assert_eq!(axis_pick(&stated).0.target, work_axis_target());
     assert!(stated.noted(ASSUMED) && !stated.noted(MOVED));
+}
+
+/// cadir-v11.md §5.8: a pick resolves in the component of its feature unless its
+/// context names another one.
+#[test]
+fn a_direction_along_an_edge_states_the_component_that_its_locators_name() {
+    for (own, placed, charged) in [
+        (Some("2"), Some("2"), false),
+        (Some("9"), None, true),
+        (None, None, false),
+    ] {
+        let mut pattern = scope([3, 1], [1.5, 0.0], 8, false);
+        pattern.product_owner = Some(owner(PART_UUID));
+        pattern.input_places = Vec::from_iter(own.map(|own| DesignInputPlaces {
+            input: 23,
+            context_id: body_context(ROOT_UUID).try_into().unwrap(),
+            selects_elsewhere: false,
+            places: DesignProfilePlaces {
+                group_record_index: 20,
+                own: place(&[own], 0.0),
+                source: place(&[], 0.0),
+            },
+        }));
+        let document = with_part(document(pattern), true, &["1", "2"]);
+        let stated = with_body_contexts(document).stated();
+        let pick = first_pick(&stated);
+        assert_eq!(pick.target, PickTarget::Native { within: None }, "{own:?}");
+        let context = placed.map(|own| PickContext::InContext {
+            assembly: whole(crate::tree::file_root_id()),
+            own: Some(placed_at(own)),
+            target: None,
+        });
+        assert_eq!(pick.context, context, "{own:?}");
+        let unplaced = F3dLossCode::FeatureOccurrencePathUnresolved;
+        assert_eq!(stated.noted(unplaced), charged, "{own:?}");
+    }
+}
+
+/// `f3d.md` §3.1 "Direction of a pattern along an edge of another component": the
+/// two places take the direction into the component of the pattern.
+#[test]
+fn a_direction_along_an_edge_of_a_turned_component_is_taken_into_the_frame_of_the_pattern() {
+    let directions = |turn: bool, generated: bool| {
+        let counts = [3, if generated { 1 } else { 2 }];
+        let mut pattern = scope(counts, [1.5, 2.5], 7, false);
+        if generated {
+            let frames = component_instances([0.0, 0.5, 1.0])
+                .frames()
+                .copied()
+                .collect();
+            stored(&mut pattern)
+                .try_set_instances(Some(DesignRectangularPatternInstances::Bodies(frames)))
+                .unwrap();
+        }
+        let mut source = place(&[], 0.0);
+        if turn {
+            let quarter_about_y = [
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ];
+            source.placement = quarter_about_y.try_into().unwrap();
+        }
+        pattern.product_owner = Some(owner(PART_UUID));
+        pattern.input_places = vec![DesignInputPlaces {
+            input: 23,
+            context_id: body_context(ROOT_UUID).try_into().unwrap(),
+            selects_elsewhere: false,
+            places: DesignProfilePlaces {
+                group_record_index: 20,
+                own: place(&["2"], 0.0),
+                source,
+            },
+        }];
+        let document = with_part(document(pattern), true, &["1", "2"]);
+        let stated = with_body_contexts(document).stated();
+        let FeatureOperation::Pattern(pattern) = &stated.operation else {
+            panic!("typed pattern");
+        };
+        let PatternLayout::Linear(LinearLayout { first, .. }) = &pattern.layout else {
+            panic!("linear layout");
+        };
+        let direction = Vector3::from(first.direction.resolved.unwrap());
+        let assumed = stated.noted(F3dLossCode::FeatureDirectionFrameAssumed);
+        ([direction.x, direction.y, direction.z], assumed)
+    };
+    assert_eq!(directions(false, false), (X, false));
+    assert_eq!(directions(true, false), ([0.0, 0.0, -1.0], true));
+    assert_eq!(directions(true, true), (X, false));
 }
