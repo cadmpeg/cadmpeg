@@ -115,8 +115,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 }
 
 fn work_budget(len: usize) -> WorkBudget {
-    let scaled = len.checked_mul(2).unwrap_or(usize::MAX);
-    WorkBudget::new(MAX_PARSE_WORK.max(scaled))
+    let scaled = len
+        .checked_mul(2)
+        .map_or(len, |doubled| MAX_PARSE_WORK.max(doubled));
+    WorkBudget::new(scaled)
 }
 
 fn build_source_attributes(

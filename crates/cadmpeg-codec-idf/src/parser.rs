@@ -1465,11 +1465,11 @@ fn parse_footprint(
             .is_some_and(|tok| tok.eq_ignore_ascii_case("PROP"))
         {
             if let (Some(key), Some(val_tail)) = (rec.get(1), rec.get(2..)) {
-                if !val_tail.is_empty() {
+                if val_tail.is_empty() {
+                    checked_inc(&mut skipped_props);
+                } else {
                     ctx.charge_entities(1, "idf footprint property")?;
                     properties.push((key.clone(), val_tail.join(" ")));
-                } else {
-                    checked_inc(&mut skipped_props);
                 }
             } else {
                 checked_inc(&mut skipped_props);
