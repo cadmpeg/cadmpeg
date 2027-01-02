@@ -8275,7 +8275,8 @@ pub(crate) fn charformat(r: &mut Reader<'_>) -> Res<V> {
     Ok(o)
 }
 
-const POINT_SIZED: f64 = -1.0;
+/// The cap height of a font that states a point size.
+pub(super) const POINT_SIZED: f64 = -1.0;
 
 /// `outlines`: a character format's flag and four f64, then the glyph
 /// outlines.

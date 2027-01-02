@@ -29,11 +29,8 @@ fn a_sketch_text_is_stated_with_its_anchor_and_the_losses_of_what_it_drops() {
                 SketchTextSize::CapHeight(cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap()),
                 Some(cadmpeg_ir::math::Point2::new(3.0, 4.0)),
             ));
-            read.sketch_texts.push(text(
-                ON_PATH,
-                SketchTextSize::Points(12.try_into().unwrap()),
-                None,
-            ));
+            read.sketch_texts
+                .push(text(ON_PATH, SketchTextSize::Unread, None));
         },
         SldprtLossCode::DesignSketchTextOutlineDropped,
         PLACED,

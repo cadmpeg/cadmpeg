@@ -521,6 +521,13 @@ pub(crate) struct WalkedCharFormat {
     pub(crate) size: TextSize,
 }
 
+/// The text font of the detailing settings of a document (§2.3).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DocumentText {
+    pub(crate) font: String,
+    pub(crate) size: TextSize,
+}
+
 /// The size a `utCharFormat_c` states (§2.3).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum TextSize {
@@ -1733,6 +1740,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) macro_meshes: Vec<MacroMesh>,
     pub(crate) texts: Vec<WalkedText>,
     pub(crate) char_formats: Vec<WalkedCharFormat>,
+    pub(crate) document_text: Option<DocumentText>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
     /// The path of the file of each bend table that a flange holds.
@@ -1914,6 +1922,7 @@ snapshot_fields! {
         member_next: Option<usize>,
     ],
     clone: [
+        document_text: Option<DocumentText>,
         positions: LayeredMap<u32, usize>,
         objs: ClassTable,
         known: ClassTable,
@@ -2160,6 +2169,7 @@ impl<'b> Reader<'b> {
             macro_meshes: Vec::new(),
             texts: Vec::new(),
             char_formats: Vec::new(),
+            document_text: None,
             layout_assumptions: Vec::new(),
             chamfer_identity_tails: Vec::new(),
             bend_tables: Vec::new(),
