@@ -2365,6 +2365,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 .list(&design.design_face_operands),
             targets: &targets,
             limit_faces: &limit_faces,
+            places: &limit_places,
             resolution: crate::design::profile_select::ExtrudeProfileResolution {
                 entities: &sketches.entities,
                 spatial_sketches: &sketches.spatial,
@@ -2429,6 +2430,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &design.design_construction_operand_groups,
         &design.design_record_headers,
         &extrusions,
+        &lost,
     )?;
     sketchless.extend(
         crate::design::decode::operands::sketch_profiles::unregistered_sketch_profiles(
@@ -2685,6 +2687,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     );
     losses.extend(crate::history::combine_tools::tool_occurrence_losses(
         &design.design_body_recipe_operands,
+        &design.design_parameter_scopes,
         &prereqs.design_component_naming_spaces,
         &prereqs.design_component_occurrences,
         products.occurrences,

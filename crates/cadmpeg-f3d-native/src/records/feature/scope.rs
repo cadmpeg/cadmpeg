@@ -27,7 +27,8 @@ use super::direct_face::{
 use super::emboss::DesignEmbossConstruction;
 use super::extrude::cap_profile::{DesignExtrudeCapProfile, DesignExtrudeLostMembers};
 use super::extrude::limit_face::{
-    DesignExtrudeLimitFace, DesignExtrudeLimitVertex, DesignExtrudeShownEnd,
+    DesignExtrudeLimitFace, DesignExtrudeLimitVertex, DesignExtrudeOutsideTarget,
+    DesignExtrudeShownEnd,
 };
 use super::extrude::opposed_normal::DesignExtrudeOpposedNormal;
 use super::extrude::profile_places::DesignProfilePlaces;
@@ -1353,6 +1354,11 @@ pub struct DesignParameterScope {
     /// bodies.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub combine_tool_entities: Vec<super::combine::DesignCombineToolEntity>,
+    /// The components of a `Combine` and of each tool that a body recipe names,
+    /// where the locators of the tool name two. Each entry has the operation
+    /// record of its tool.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub combine_tool_places: Vec<super::combine::DesignCombineToolPlaces>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub captured_positions: Option<Box<super::position::DesignCapturedPositions>>,
     /// Family-specific construction records.
@@ -1527,6 +1533,8 @@ struct DesignParameterScopeSerde {
     operand_places: Vec<DesignProfilePlaces>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     combine_tool_entities: Vec<super::combine::DesignCombineToolEntity>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    combine_tool_places: Vec<super::combine::DesignCombineToolPlaces>,
     /// Globally unique deterministic identifier for this native record.
     id: String,
     /// Byte offset of the primary indexed record header.
@@ -2353,6 +2361,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.join_consumed_bodies.is_none()
                 && extrude.extrude_limit_faces.is_empty()
                 && extrude.extrude_limit_vertices.is_empty()
+                && extrude.extrude_outside_targets.is_empty()
                 && extrude.extrude_shown_end.is_none()
                 && extrude.extrude_opposed_normal.is_none()
                 && extrude.extrude_profile_places.is_empty()
@@ -2461,6 +2470,9 @@ pub struct DesignExtrudeScope {
     /// The vertices of other occurrences that end sides of the Extrude.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extrude_limit_vertices: Vec<DesignExtrudeLimitVertex>,
+    /// The targets in other occurrences that no face of this design resolves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extrude_outside_targets: Vec<DesignExtrudeOutsideTarget>,
     /// The end that the end face of the Extrude shows, where its target is lost.
     #[serde(
         default,
@@ -3330,6 +3342,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let group_profiles = std::mem::take(&mut wire.group_profiles);
         let operand_places = std::mem::take(&mut wire.operand_places);
         let combine_tool_entities = std::mem::take(&mut wire.combine_tool_entities);
+        let combine_tool_places = std::mem::take(&mut wire.combine_tool_places);
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
             id: wire.id,
             byte_offset: wire.byte_offset,
@@ -3580,6 +3593,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.group_profiles = group_profiles;
         admitted.operand_places = operand_places;
         admitted.combine_tool_entities = combine_tool_entities;
+        admitted.combine_tool_places = combine_tool_places;
         if wire.derived_base_owner.is_some_and(|owner| {
             !super::derived_base::is_derived_base(&admitted)
                 || !owner.frame_holds(admitted.byte_offset(), admitted.paired_byte_offset())
@@ -4044,6 +4058,7 @@ impl DesignParameterScope {
             group_profiles: Vec::new(),
             operand_places: Vec::new(),
             combine_tool_entities: Vec::new(),
+            combine_tool_places: Vec::new(),
             payload: draft.payload,
             unclosed_construction_operand_groups: draft.unclosed_construction_operand_groups,
             deleted_members: draft.deleted_members,
@@ -4832,6 +4847,11 @@ impl DesignParameterScope {
     pub fn extrude_limit_vertices(&self) -> &[DesignExtrudeLimitVertex] {
         self.extrude()
             .map_or(&[], |extrude| extrude.extrude_limit_vertices.as_slice())
+    }
+
+    pub fn extrude_outside_targets(&self) -> &[DesignExtrudeOutsideTarget] {
+        self.extrude()
+            .map_or(&[], |extrude| extrude.extrude_outside_targets.as_slice())
     }
 
     pub fn extrude_shown_end(&self) -> Option<DesignExtrudeShownEnd> {

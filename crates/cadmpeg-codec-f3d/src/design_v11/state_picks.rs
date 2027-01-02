@@ -90,6 +90,7 @@ use std::sync::Arc;
 pub(super) mod body_identity;
 mod consumed_slots;
 mod datum_faces;
+mod rolled_back;
 mod tail_slots;
 mod tool_entities;
 mod topo;
@@ -607,6 +608,7 @@ fn walk_feature_in_scope(
         datum_face_normal: None,
         assumed_datum: std::cell::Cell::new(false),
         assumed_datum_face: std::cell::Cell::new(false),
+        assumed_target_names: std::cell::Cell::new(false),
         assumed_datum_input: std::cell::Cell::new(false),
         ranked_datum_input: std::cell::Cell::new(false),
         assumed_decal_target: std::cell::Cell::new(false),
@@ -644,6 +646,12 @@ fn walk_feature_in_scope(
     if walker.assumed_datum_face.get() {
         losses.push(F3dLossCode::FeatureDatumReferencedFaceAssumed.note(format!(
             "feature {}: its simple datum face recipe is assumed to select the one explicitly referenced face candidate that is unique in every stored input state",
+            feature.id
+        )).with_entity(feature.id.as_str()));
+    }
+    if walker.assumed_target_names.get() {
+        losses.push(F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
+            "feature {}: the feature stands behind the rollback marker and the design stores no state for it; a side of its extent is assumed to end at the face of the current model that the first prefix operand of its target recipe names (DR-335)",
             feature.id
         )).with_entity(feature.id.as_str()));
     }
@@ -1583,6 +1591,9 @@ struct OperandSlots<'a> {
     component_faces: HashMap<OperandKey<'a>, (&'a str, &'a DesignInputEntity)>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     partly_named_faces: FastSet<OperandKey<'a>>,
+    /// The targets of Extrudes behind the rollback marker whose faces are those
+    /// of the current model.
+    rolled_back_targets: FastSet<OperandKey<'a>>,
     /// The lost targets whose plane the end face of their Extrude shows.
     shown_ends: FastSet<OperandKey<'a>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
@@ -1705,6 +1716,14 @@ impl<'a> OperandSlots<'a> {
                 Some((stream, operand.scope_record_index, operand.record_index()))
             })
             .collect();
+
+        let mut rolled_back_targets = FastSet::default();
+        for (key, slot) in rolled_back::targets(records) {
+            faces.entry(key).or_insert_with(|| {
+                rolled_back_targets.insert(key);
+                Some((vec![slot], true))
+            });
+        }
 
         let shown_ends = records
             .design_parameter_scopes
@@ -2129,6 +2148,7 @@ impl<'a> OperandSlots<'a> {
             component_faces,
             faces,
             partly_named_faces,
+            rolled_back_targets,
             shown_ends,
             edges,
             edge_sources,
@@ -3487,6 +3507,7 @@ struct FeatureWalker<'a, 'b> {
     datum_face_normal: Option<UnitVector3>,
     assumed_datum: std::cell::Cell<bool>,
     assumed_datum_face: std::cell::Cell<bool>,
+    assumed_target_names: std::cell::Cell<bool>,
     assumed_datum_input: std::cell::Cell<bool>,
     ranked_datum_input: std::cell::Cell<bool>,
     assumed_decal_target: std::cell::Cell<bool>,
@@ -3941,7 +3962,10 @@ impl FeatureWalker<'_, '_> {
                     .as_ref()
                     .is_some_and(|held| *held == face.witness || *held == face.outward_witness())
             });
-        if pick.context.is_some() {
+        let component_body = tail_key
+            .filter(|_| !names_several)
+            .and_then(|key| self.slots.component_bodies.get(&key).copied().flatten());
+        if pick.context.is_some() && component_body.is_none() {
             return self.component_face(stored, limit?);
         }
         let slot_resolution = if asm_slot_direct {
@@ -3979,10 +4003,7 @@ impl FeatureWalker<'_, '_> {
             return self.component_face(stored, limit);
         }
         if slot_resolution.is_none() {
-            if let Some(&Some(component)) = tail_key
-                .filter(|_| !names_several)
-                .and_then(|key| self.slots.component_bodies.get(&key))
-            {
+            if let Some(component) = component_body {
                 let source = component.brep_source.as_str();
                 let body = self
                     .states
@@ -4098,6 +4119,15 @@ impl FeatureWalker<'_, '_> {
             } else {
                 self.assumed_datum.set(true);
             }
+        }
+        let names_target = !asm_slot_direct
+            && kind == EntityKind::Face
+            && u32::try_from(value).ok().is_some_and(|record| {
+                let key = (self.stream, self.scope_record_index, record);
+                self.slots.rolled_back_targets.contains(&key)
+            });
+        if names_target {
+            self.assumed_target_names.set(true);
         }
         let body_confirmed = tail.zip(tail_key).is_some_and(|(tail, key)| {
             historical_brep_source(&tail.history) == source

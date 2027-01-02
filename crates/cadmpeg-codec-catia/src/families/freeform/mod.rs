@@ -1022,6 +1022,7 @@ pub(crate) fn try_decode_freeform_surfaces(
                 shown_groups
             };
         let body_selection = container::body_selection::bind(scan, &sources, consolidated_shown);
+        let first_body = ir.geometry.bodies.len();
         let owned_patch_outcome = if topology_transferred {
             owned_patch::OwnedPatchOutcome {
                 loss: None,
@@ -1045,6 +1046,21 @@ pub(crate) fn try_decode_freeform_surfaces(
                 &mut admission,
             ))
         };
+        let mut face_families = crate::face_family::FaceFamilies::default();
+        if owned_patch_outcome.selection_resolved {
+            let sheets = ir.geometry.bodies[first_body..]
+                .iter()
+                .filter(|body| body.kind == cadmpeg_ir::topology::BodyKind::Sheet)
+                .map(|body| &body.id)
+                .collect::<std::collections::HashSet<_>>();
+            face_families.selected_sheets.extend(
+                ir.geometry
+                    .regions
+                    .iter()
+                    .filter(|region| sheets.contains(&region.body))
+                    .flat_map(|region| region.stated_shells().cloned()),
+            );
+        }
         let owned_patch_loss = owned_patch_outcome.loss;
         let owned_patch_complete =
             owned_patch_outcome.complete_exact && census_face_object_ids.is_empty();
@@ -1624,7 +1640,7 @@ pub(crate) fn try_decode_freeform_surfaces(
             unknowns,
             given_up,
             admitted_model_entities: admission.admitted(),
-            face_families: crate::face_family::FaceFamilies::default(),
+            face_families,
         }))
     })()
     .transpose()

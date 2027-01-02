@@ -3,7 +3,8 @@
 //!
 //! An Extrude between two planes makes walls along its profile normal and end
 //! faces across it. One new plane away from the profile plane, whose faces have
-//! the area of the profile, is then the end.
+//! the area of the profile, is then the end. An inclined end plane alone shows no
+//! end: it confirms a target that the recipe names.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -13,7 +14,8 @@ use cadmpeg_f3d_native::history_records::states::{
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteReal, UnitVector3};
+use cadmpeg_ir::topology::parallel::planes;
 
 use super::outline::heights_along;
 use super::{
@@ -84,6 +86,64 @@ pub(crate) fn height(
         return Ok(None);
     }
     Ok(FiniteReal::new(end))
+}
+
+/// The one plane, across the travel of `extrusion` and apart from its profile
+/// plane, that holds new planar faces of the stored step. These faces lie on
+/// the side of the travel. The plane can be inclined to the profile plane.
+/// `None` where several planes hold such faces, or where a new face does not
+/// read.
+pub(crate) fn plane(
+    extrusion: &Extrusion<'_>,
+    sketch: &Sketch,
+    resolution: &ExtrudeProfileResolution<'_>,
+) -> Option<(Point3, UnitVector3)> {
+    let (scope, travel) = (extrusion.scope, &extrusion.travel);
+    let (TravelStart::ProfilePlane, TravelSides::One(_)) = (&travel.start, &travel.sides) else {
+        return None;
+    };
+    if travel.operation == DesignExtrudeOperation::Intersect {
+        return None;
+    }
+    let ahead = travel.sign()?;
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
+    let states = scope
+        .history_state_id()
+        .zip(effective_scope_previous_history_state_id(scope, histories))?;
+    let step = Step::of(histories, states)?;
+    let frame = PlaneFrame::of_sketch(sketch);
+    let (normal, tolerance) = (frame.normal, resolution.linear_tolerance);
+    let index = HistoricalTopologyIndex::new(&step.after);
+    let base = normal.dot(frame.origin.vector_from(Point3::new(0.0, 0.0, 0.0)));
+    let mut end: Option<(Point3, UnitVector3)> = None;
+    for face in &step.transition.topology.faces.inserted {
+        let surface = index.face_surface(*face).ok()??;
+        let Some(held) = index.surface_plane(surface).ok()? else {
+            continue;
+        };
+        let across = UnitVector3::normalized(held.normal)?;
+        let is_wall = Vector3::from(across).dot(normal).abs() <= PARALLEL_CAP_SINE;
+        let is_start =
+            parallel_vectors(held.normal, normal) && frame.height(held.origin).abs() <= tolerance;
+        if is_wall || is_start {
+            continue;
+        }
+        let reach = heights_along(&index, *face, normal)?.map(|height| (height - base) * ahead);
+        let (near, far) = (reach[0].min(reach[1]), reach[0].max(reach[1]));
+        let here = (held.origin, across);
+        let is_other = end.is_some_and(|end| {
+            planes(end, here, PARALLEL_CAP_SINE)
+                .is_none_or(|(_, distance)| distance.abs() > tolerance)
+        });
+        if near < -tolerance || far <= tolerance || is_other {
+            return None;
+        }
+        end = Some(end.unwrap_or(here));
+    }
+    end
 }
 
 pub(super) fn regions_of(

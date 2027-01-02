@@ -11,6 +11,7 @@ mod face_extend;
 mod limit_point;
 mod opposed_normal;
 mod other_component;
+mod outside_target;
 pub(super) mod profile_place;
 mod shown_end;
 mod target_side;
@@ -941,6 +942,9 @@ fn to_group(
     let mut target = source.members(Some(group), TARGET);
     let limited = other_component::FaceLimit::Side(side);
     other_component::state(group, limited, &mut target, native_options, source);
+    if offset.is_none() {
+        outside_target::state(group, &mut target, source);
+    }
     let offset = offset.and_then(|offset| {
         let turn = facing(group, source)
             .map(|(outward, normal)| ((outward.dot(normal) * sense.sign).signum(), sense.settled))

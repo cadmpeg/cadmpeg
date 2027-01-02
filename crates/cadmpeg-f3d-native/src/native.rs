@@ -733,6 +733,7 @@ arena_loaders! {
     load_design_component_naming_spaces => design_component_naming_spaces: DesignComponentNamingSpace;
     load_design_configurations => design_configurations: DesignConfiguration;
     load_xref_references => xref_references: XrefReference;
+    load_persistent_subentity_tags => persistent_subentity_tags: PersistentSubentityTag;
     load_xref_designs => xref_designs: XrefDesign;
     load_body_visibilities => body_visibilities: BodyVisibility;
     load_cam_setups => cam_setups: ManufacturingSetup;

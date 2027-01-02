@@ -64,6 +64,7 @@ use cadmpeg_f3d_native::records::{
 };
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cap_regions::material::lone_regions::LoneRegions;
 use cap_regions::material::{ChangedRegions, Undecided};
 use picked_loops::{
     loops_of_curves, loops_using, member_run, only_loop, picked_curve, sole_loop, ProfileLoop,
@@ -721,6 +722,55 @@ fn changed_material_shows_whole(
         return Ok(false);
     }
     transition_check::same_regions(stated, &changed.shown.profile, sketch, scoped)
+}
+
+/// The regions that the stored step of a Cut or a Join changes, for stored rings
+/// that name curves that `sketch` does not hold. `None` when the step does not
+/// explain its whole change by these regions, or when the rings pick a part that
+/// it leaves.
+fn lone_changed_regions(
+    scope: &DesignParameterScope,
+    sketch: &crate::design::sketches::Sketch,
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: &ExtrudeProfileResolution<'_>,
+) -> Result<Option<LoneRegions>, CodecError> {
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
+    let Some(states) = states_of_scope(scope, histories) else {
+        return Ok(None);
+    };
+    let scoped = resolution.scoped(histories);
+    let Some(shown) =
+        cap_regions::material::lone_regions::changed_regions_alone(sketch, scoped, states, travel)?
+    else {
+        return Ok(None);
+    };
+    let left = (shown.left_points.as_slice(), &shown.left_curves);
+    let picks_left = transition_check::picks_left_part(scope, sketch, selection, left, scoped)?;
+    Ok((picks_left == Some(false)).then_some(shown))
+}
+
+/// The loss of a profile of [`lone_changed_regions`].
+fn lone_regions_loss(
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
+    idle: usize,
+    absent: &crate::design::extrusions::AbsentProfileCurves,
+) -> cadmpeg_ir::report::loss::LossNote {
+    let others = if idle == 0 {
+        "over every other region of its Sketch the step leaves material or air in its reach"
+            .to_owned()
+    } else {
+        format!("{idle} further region(s) of its Sketch, over which the step changes nothing, are assumed to be no part of it, although any of them can have been picked without an effect on the body, also one that a stored ring closes around")
+    };
+    crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed
+        .note(format!(
+            "Feature {feature_id} takes as its whole profile the regions over which its stored step changes material; its stored rings cannot be compared with them, because they name the curve identities {:?}, which its Sketch does not hold; {others} (DR-4294).",
+            absent.identities
+        ))
+        .with_entity(feature_id.as_str())
 }
 
 /// Whether the changed material states the profile against its stored rings. It
@@ -2715,6 +2765,27 @@ fn bind_one_extrude_profile_selection_indexed(
                     Undecided::Assumed,
                 ));
                 *profile = ProfileRef::Planar(changed.shown.profile);
+                *inferred = true;
+            }
+        }
+        let lost_curves = absent_curves.filter(|absent| {
+            stays_native(profile) && profile_places.is_none() && !absent.identities.is_empty()
+        });
+        if let Some(absent) = lost_curves {
+            let sketch = planar_source
+                .or_else(|| absent_curves::stored_sketch(scope, curve_resolution, curves()));
+            let (shown, assumptions) = resolution.profile_work.reading(|| match sketch {
+                Some(sketch) => {
+                    lone_changed_regions(scope, sketch, travel, curve_resolution, &resolution)
+                }
+                None => Ok(None),
+            });
+            let shown =
+                shown?.filter(|shown| !unstated(&ProfileRef::Planar(shown.profile.clone())));
+            if let Some(shown) = shown {
+                resolution.profile_work.assume(assumptions);
+                losses.push(lone_regions_loss(feature_id, shown.idle, absent));
+                *profile = ProfileRef::Planar(shown.profile);
                 *inferred = true;
             }
         }
@@ -6105,6 +6176,7 @@ fn resolve_profile_curve_regions_indexed(
     let source = find_by_sketch_id(resolution.sketches, sketch.as_str())?;
     let mut regions = Vec::new();
     let mut unions = Vec::new();
+    let mut outlines = Vec::new();
     let mut curve_cursor = 0usize;
     for selection in stored_rings::member_selections(group, resolution.profile_curves)? {
         if !selection.valid_layout() {
@@ -6135,6 +6207,9 @@ fn resolve_profile_curve_regions_indexed(
                 unions.push(first.clone());
                 further
             } else {
+                if !further.is_empty() && group_union::holds_lone_regions(selection) {
+                    outlines.push(first.clone());
+                }
                 group_regions.as_slice()
             };
             for region in selected {
@@ -6146,6 +6221,11 @@ fn resolve_profile_curve_regions_indexed(
         return None;
     }
     regions.retain(|region| !unions.contains(region));
+    group_union::remove_composed_outlines(
+        &mut regions,
+        &outlines,
+        group_union::further_loop_regions_compose_first,
+    );
     PlanarProfileRef::sketch_regions(sketch, regions)
         .ok()
         .map(ProfileRef::Planar)
@@ -6328,6 +6408,7 @@ fn resolve_profile_curve_arrangement_regions_indexed(
     let mut ring_assumptions = ProfileNotes::NONE;
     let mut coincident_direction = ProfileNotes::NONE;
     let mut unions = Vec::new();
+    let mut outlines = Vec::new();
     let mut cursor = 0usize;
     let Some(selections) = stored_rings::member_selections(group, resolution.profile_curves) else {
         return Ok(None);
@@ -6552,6 +6633,10 @@ fn resolve_profile_curve_arrangement_regions_indexed(
                 unions.push(union);
             } else if subset_further {
                 return Ok(None);
+            } else if group_union::holds_lone_regions(selection)
+                && first_end == group_start.checked_add(1)
+            {
+                outlines.extend(regions.get(group_start).cloned());
             }
         }
     }
@@ -6559,6 +6644,13 @@ fn resolve_profile_curve_arrangement_regions_indexed(
         return Ok(None);
     }
     regions.retain(|region| !unions.contains(region));
+    group_union::remove_composed_outlines(&mut regions, &outlines, |parts, outline| {
+        region_outline::boundaries_agree(
+            std::slice::from_ref(outline),
+            parts,
+            resolution.sketch_entities,
+        )
+    });
     if !allow_assumptions
         && (assumed || flags_read || !ProfileNotes::PIECE_PARTITION.holds(ring_assumptions))
     {

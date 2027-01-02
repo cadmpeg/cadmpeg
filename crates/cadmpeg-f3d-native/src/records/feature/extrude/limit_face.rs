@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Serialize};
 
@@ -112,4 +113,41 @@ pub struct DesignExtrudeShownEnd {
     /// The distance of the end face from the profile plane along the profile
     /// normal, in millimetres.
     pub height: FiniteReal,
+}
+
+/// A persistent name that the recipe of a face selection stores.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignFaceName {
+    pub token: String,
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub token_integer: u32,
+    /// The word after the Design references of the name.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub discriminator: u32,
+    /// The Design reference, in the numbers of the design that holds the face.
+    pub design_reference: i64,
+}
+
+/// The target of a one-sided Extrude that is a face in an occurrence below the
+/// root component, where no face of the design that holds the Extrude resolves
+/// it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignExtrudeOutsideTarget {
+    /// The termination group.
+    pub group_record_index: u32,
+    /// The member of the group.
+    pub record_index: u32,
+    /// The component that the Extrude works in.
+    pub own: DesignOccurrencePlace,
+    /// The component that holds the face.
+    pub target: DesignOccurrencePlace,
+    /// The names of the face.
+    pub names: Vec<DesignFaceName>,
+    /// A point of the plane in which the stored step ends, in millimetres in
+    /// the frame of the component that the Extrude works in.
+    pub end_origin: FinitePoint3,
+    /// The normal of this plane.
+    pub end_normal: UnitVector3,
 }
