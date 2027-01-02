@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{compare, shows_part_of, Checked, Stored, StoredRegion};
+use super::{compare, lies_on, shows_part_of, Checked, Stored, StoredRegion};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ExtrudeProfileResolution, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
@@ -9,6 +9,8 @@ use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeome
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::Length;
@@ -657,4 +659,44 @@ fn containment_is_exact_for_a_thin_ring_beside_a_full_arc() {
         Some(true),
         "point between outer circle and its 32-chord approximation must still be inside the ring"
     );
+}
+
+/// The second spline runs against the first one and the third one beside it.
+#[test]
+fn a_spline_lies_on_another_one_that_runs_along_it() {
+    let spline = |index: usize, poles: [(f64, f64); 3]| {
+        let curve = PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            poles.map(|(u, v)| Point2::new(u, v)).to_vec(),
+            None::<Vec<f64>>,
+            false,
+        )
+        .unwrap();
+        let geometry = SketchGeometry::Curve(PlanarCurve::Nurbs(curve));
+        SketchEntity::new(circle(index), sketch_id(), geometry)
+    };
+    let entities = [
+        spline(0, [(0.0, 0.0), (1.0, 2.0), (2.0, 0.0)]),
+        spline(1, [(2.0, 0.0), (1.0, 2.0), (0.0, 0.0)]),
+        spline(2, [(0.0, 0.0), (1.0, 2.1), (2.0, 0.0)]),
+    ];
+    let work = ProfileGeometryWork::new();
+    crate::test_support::with_decode_context(|ctx| {
+        let resolution = ScopedExtrudeProfileResolution {
+            entities: &entities,
+            spatial_entities: &[],
+            histories: &[],
+            linear_tolerance: LINEAR_TOLERANCE,
+            angular_tolerance: ANGULAR_TOLERANCE,
+            profile_work: &work,
+            ctx,
+        };
+        let lies = |curve: usize, other: usize| {
+            lies_on(&circle(curve), [circle(other)].iter(), resolution)
+        };
+        assert!(lies(0, 1));
+        assert!(lies(1, 0));
+        assert!(!lies(0, 2));
+    });
 }

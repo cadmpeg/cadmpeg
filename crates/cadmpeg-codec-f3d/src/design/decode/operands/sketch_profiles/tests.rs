@@ -16,6 +16,65 @@ fn sketch_profile_operand(
 }
 
 #[test]
+fn the_selected_regions_of_an_operand_are_region_groups() {
+    let ring = |region: u32, hole: bool, curves: &[u32], kind: u32| {
+        let members = curves
+            .iter()
+            .map(|curve| {
+                json!({
+                    "kind": kind, "kind_offset": 0,
+                    "curve_primary_id": curve, "curve_primary_id_offset": 4,
+                    "incidence_words": [0, 0, 0, 1, 1, 1, 0, 0], "incidence_words_offset": 8,
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({
+            "member_count_offset": 104, "members": members,
+            "region_ordinal": region, "hole": hole
+        })
+    };
+    let selection = json::from_value(json!({
+        "record_index": 8, "byte_offset": 90, "class_tag": "302", "region_count_offset": 100,
+        "regions": [
+            ring(0, false, &[5, 6, 7], 2),
+            ring(0, true, &[8], 2),
+            ring(1, false, &[9, 10], 0),
+        ],
+        "companion_class_tag": "303", "companion_byte_offset": 200,
+    }))
+    .unwrap();
+    let groups = super::region_groups(&selection);
+    let shape = groups
+        .iter()
+        .map(|group| {
+            assert!(group.further.is_empty());
+            group
+                .region
+                .iter()
+                .map(|ring| {
+                    let curves = ring.entries.iter().map(|entry| entry.primary_id);
+                    (ring.outer, curves.collect::<Vec<_>>())
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        shape,
+        [
+            vec![(true, vec![5, 6, 7]), (false, vec![8])],
+            vec![(true, vec![9, 10])],
+        ]
+    );
+    let kinds = groups
+        .iter()
+        .flat_map(|group| &group.region)
+        .flat_map(|ring| &ring.entries)
+        .map(|entry| entry.assumed_kind)
+        .collect::<Vec<_>>();
+    assert_eq!(kinds, [None, None, None, None, Some(0), Some(0)]);
+}
+
+#[test]
 fn a_member_of_kind_zero_reports_the_assumed_kind() {
     let member = |kind: u32| {
         json!({

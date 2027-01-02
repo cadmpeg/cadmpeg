@@ -592,7 +592,7 @@ pub(crate) fn complete_by_members(
             };
             set.edges = GroupEdges::state(state_id, read.edges).assumed();
             if read.candidates {
-                losses.push(first_side_pair_note(group));
+                losses.push(remaining_candidate_note(group));
             }
             if !read.lost.is_empty() {
                 let records = read
@@ -611,6 +611,14 @@ pub(crate) fn complete_by_members(
             }
         }
     }
+}
+
+/// The loss of a set whose open members take what its other members leave.
+fn remaining_candidate_note(group: &DesignConstructionOperandGroup) -> LossNote {
+    crate::loss::F3dLossCode::HistoricalEdgeSelectionFirstSidePairAssumed.note(format!(
+        "Group {} is read with the assumption that a member with several candidate edges selects the one that the other members leave, and adds no edge when they state each of them.",
+        group.id
+    ))
 }
 
 /// The edges of a set as its members state them.
