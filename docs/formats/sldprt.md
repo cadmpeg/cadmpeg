@@ -4412,7 +4412,8 @@ that an edit of the sketch removed later, and no region can then have its box.
 Such a contour takes nothing where the decoder measures every region of the
 sketch and another contour or a chain of the feature
 selects a region: the feature picks what the others select, and the decoder
-charges `design.profile-contour-passed-over`. Where no contour or chain selects a
+charges `design.profile-contour-passed-over`. A chain that names a curve which
+the sketch does not hold takes nothing in the same way. Where no contour or chain selects a
 region, or one whose curves the sketch holds or whose sketch has a region
 without a measure selects none, the feature picks
 what a feature without contours and chains picks: the whole sketch, or the regions
