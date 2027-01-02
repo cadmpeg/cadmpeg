@@ -109,7 +109,9 @@ fn xy_plane() -> Transform {
 /// Writes the complete design history. A refusal names the place of the
 /// feature that has no `FreeCAD` form, where one feature has none.
 pub(super) fn plan(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<ExportBody, Refused> {
-    write(ctx, ir, None)
+    let mut losses = Vec::new();
+    let plan = plan::lower(ctx, ir, 0, &mut losses)?;
+    emit(ir, &plan, losses, None).map_err(|error| Refused { at: None, error })
 }
 
 /// Writes the design history behind the smallest stored state that holds the
@@ -135,26 +137,32 @@ pub(super) fn plan_over_stored(
     for boundary in timeline.positions(refused) {
         // The features behind a boundary need only its place. Its stored state
         // is loaded and its shape written only where they have a form.
-        if let Err(Refused {
-            error: CodecError::NotImplemented(_),
-            ..
-        }) = plan::lower(ctx, ir, boundary.end(), &mut Vec::new())
-        {
+        let mut losses = Vec::new();
+        let lowered = match plan::lower(ctx, ir, boundary.end(), &mut losses) {
+            Err(Refused {
+                error: CodecError::NotImplemented(_),
+                ..
+            }) => continue,
+            lowered => lowered,
+        };
+        let stored = timeline
+            .stored(&boundary, &limits)
+            .map_err(CodecError::ResourceLimit)?;
+        let mut shapes = stored
+            .iter()
+            .filter_map(|stored| stored_shape(ctx, ir, stored.topology()))
+            .peekable();
+        if shapes.peek().is_none() {
             continue;
         }
-        for stored in timeline
-            .stored(&boundary, &limits)
-            .map_err(CodecError::ResourceLimit)?
-        {
-            let Some(shape) = stored_shape(ctx, ir, stored.topology()) else {
-                continue;
-            };
+        let plan = lowered.map_err(|refused| refused.error)?;
+        for shape in shapes {
             let base = StoredBase {
                 boundary: boundary.clone(),
                 shape,
                 reason,
             };
-            match write(ctx, ir, Some(base)).map_err(|refused| refused.error) {
+            match emit(ir, &plan, losses.clone(), Some(base)) {
                 Ok(body) => return Ok(Some(body)),
                 Err(CodecError::NotImplemented(_)) => {}
                 Err(error) => return Err(error),
@@ -218,17 +226,6 @@ fn stored_base(
         .add_dependency(body, BASE_FEATURE)?
         .add_property(body, "BaseFeature", "App::PropertyLink", link())?;
     Ok(())
-}
-
-fn write(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    base: Option<StoredBase<'_>>,
-) -> Result<ExportBody, Refused> {
-    let mut losses = Vec::new();
-    let stored = base.as_ref().map_or(0, |base| base.boundary.end());
-    let plan = plan::lower(ctx, ir, stored, &mut losses)?;
-    emit(ir, &plan, losses, base).map_err(|error| Refused { at: None, error })
 }
 
 /// The document that holds `plan` over `base`.

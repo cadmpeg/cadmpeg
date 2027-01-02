@@ -17,10 +17,12 @@ use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
-use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::queries::state_view::{is_usable_root, CurrentResult, ResolvedState};
+use cadmpeg_ir::queries::state_view::{
+    evaluation_holds, is_usable_root, CurrentResult, ResolvedState,
+};
 
 /// What a feature does to the bodies of its timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,13 +142,15 @@ impl<'a> Timeline<'a> {
         self.boundary(refused, end)
     }
 
-    /// The places at which a freeze can hold the feature at `refused`, from
-    /// the smallest. Reading them loads no stored state: a writer asks
-    /// [`Self::stored`] only for a place behind which it can write the rest of
-    /// the timeline.
+    /// The places at which a freeze can hold the feature at `refused` and the
+    /// document has geometry on record, from the smallest. Reading them loads
+    /// no stored state: a writer asks [`Self::stored`] only for a place behind
+    /// which it can write the rest of the timeline, and gets nothing where the
+    /// recorded state does not resolve.
     pub fn positions(&self, refused: usize) -> impl Iterator<Item = Boundary> + '_ {
         (refused..self.steps.len())
             .take_while(|&at| self.steps[at].effect != Effect::RolledBack)
+            .filter(|&at| self.records_geometry(at))
             .filter_map(move |at| self.boundary(Some(refused), at.checked_add(1)?))
     }
 
@@ -213,6 +217,40 @@ impl<'a> Timeline<'a> {
         })
     }
 
+    /// The positions after the feature at `at` and after each feature behind
+    /// it that changes no body, which all hold one geometry.
+    fn same_geometry(&self, at: usize) -> Vec<Position> {
+        let same = at
+            .checked_add(1)
+            .and_then(|start| self.steps.get(start..))
+            .into_iter()
+            .flatten()
+            .take_while(|step| step.effect == Effect::Keeps);
+        std::iter::once(&self.steps[at])
+            .chain(same)
+            .map(|step| Position::After(Member::Feature(step.feature.clone())))
+            .collect()
+    }
+
+    /// Whether the current geometry is the result at `positions`, those of
+    /// [`Self::same_geometry`] of `at`.
+    fn current_holds(&self, at: usize, positions: &[Position]) -> bool {
+        at.checked_add(positions.len()) == Some(self.steps.len())
+            && positions
+                .last()
+                .is_some_and(|last| current_is_after(self.ir, self.scope, self.configuration, last))
+    }
+
+    /// Whether the document has an evaluation of one of the positions behind
+    /// the feature at `at`, or its current geometry is their result.
+    fn records_geometry(&self, at: usize) -> bool {
+        let positions = self.same_geometry(at);
+        self.ir.design.evaluations.iter().any(|evaluation| {
+            evaluation_holds(self.scope, self.configuration, evaluation)
+                && matches!(&evaluation.of, Evaluated::State(of) if positions.contains(of))
+        }) || self.current_holds(at, &positions)
+    }
+
     /// The geometry stored after the feature at `at`, and after each feature
     /// behind it that changes no body.
     fn stored_after(
@@ -220,16 +258,7 @@ impl<'a> Timeline<'a> {
         at: usize,
         limits: &ResourceLimits,
     ) -> Result<Vec<Stored<'a>>, ResourceLimit> {
-        let same = at
-            .checked_add(1)
-            .and_then(|start| self.steps.get(start..))
-            .into_iter()
-            .flatten()
-            .take_while(|step| step.effect == Effect::Keeps);
-        let positions = std::iter::once(&self.steps[at])
-            .chain(same)
-            .map(|step| Position::After(Member::Feature(step.feature.clone())))
-            .collect::<Vec<_>>();
+        let positions = self.same_geometry(at);
         let state = self
             .ir
             .usable_state_at(self.scope, self.configuration, &positions, limits)?
@@ -239,11 +268,7 @@ impl<'a> Timeline<'a> {
                     && state.poses().is_empty()
                     && state.instance_bodies().is_empty()
             });
-        let last = at.checked_add(positions.len()) == Some(self.steps.len());
-        let current = last
-            && positions.last().is_some_and(|last| {
-                current_is_after(self.ir, self.scope, self.configuration, last)
-            });
+        let current = self.current_holds(at, &positions);
         Ok(state
             .map(|state| Stored::State(Box::new(state)))
             .into_iter()
