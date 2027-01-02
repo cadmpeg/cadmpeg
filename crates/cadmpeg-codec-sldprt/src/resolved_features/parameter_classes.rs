@@ -341,6 +341,17 @@ pub(super) fn relation_kind(name: &str) -> Option<ArchiveParameterClass> {
     })
 }
 
+/// The kind of the value of the sketch dimension class `name`.
+pub(crate) fn dimension_kind(name: &str) -> Option<ArchiveParameterClass> {
+    relation_kind(name).or(match name {
+        "sgArcLenDim" | "sgSplineLengthDim" | "sgLoopLengthDim" | "sgSameCircleDim" => {
+            Some(ArchiveParameterClass::Length)
+        }
+        "sgOneEntAnglDim" => Some(ArchiveParameterClass::Angle),
+        _ => None,
+    })
+}
+
 /// Whether `name` is a class of the relation slot of a sketch dimension's
 /// relation object (§2).
 fn takes_relation_slot(name: &str) -> bool {
