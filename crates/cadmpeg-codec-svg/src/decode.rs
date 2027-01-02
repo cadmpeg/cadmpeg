@@ -84,7 +84,7 @@ pub(crate) fn inspect(
         parsed.metadata.doctype.as_deref(),
     );
     let mut losses = parse::collect_losses(&parsed, version.is_none());
-    losses.extend(given_up.into_iter().map(GivenUpPart::loss));
+    losses.extend(given_up.iter().map(GivenUpPart::loss));
 
     let mut root_attrs = BTreeMap::new();
     if let Some(v) = version {

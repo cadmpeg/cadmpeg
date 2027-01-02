@@ -302,7 +302,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }
 
         if !ctx.container_only() {
-            let mut output = DocOutput {
+            let output = DocOutput {
                 ir: &mut ir,
                 annotations: &mut annotations,
                 losses: &mut losses,
@@ -389,14 +389,7 @@ fn segment_entry_part<'a>(
             (off, ent_slice)
         }
     };
-    Part::at(
-        "jt",
-        "segment",
-        offset,
-        slice,
-        [ArenaClass::Model],
-    )
-    .named(format!(
+    Part::at("jt", "segment", offset, slice, [ArenaClass::Model]).named(format!(
         "segment/{:03}-{}",
         entry.ordinal,
         format_guid_hex(&entry.segment_id)
@@ -441,14 +434,7 @@ fn lsg_element_part<'a>(
         .segment_offset
         .checked_add(u64_from_index(rel_offset))
         .unwrap_or(seg.segment_offset);
-    Part::at(
-        "jt",
-        kind,
-        offset,
-        slice,
-        [ArenaClass::Model],
-    )
-    .named(format!(
+    Part::at("jt", kind, offset, slice, [ArenaClass::Model]).named(format!(
         "segment/{:03}/element-{}",
         seg.ordinal, element.object_id
     ))
