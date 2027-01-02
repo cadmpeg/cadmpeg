@@ -76,7 +76,9 @@ use cadmpeg_f3d_native::records::feature::derived_context::{
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::{
     DesignExtrudeLimitFace, DesignOccurrencePlace,
 };
-use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::{
+    DesignInputPlaces, DesignProfilePlaces,
+};
 use cadmpeg_f3d_native::records::feature::hole::{DesignHoleFaceSelection, StartFaceEvidence};
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
@@ -3067,9 +3069,13 @@ impl<'a> Read<'a> {
     ) -> Option<InputReach> {
         let mut stored = scope.input_places.iter().filter(|held| held.input == input);
         let located = stored.next()?;
-        let settled = !located.selects_elsewhere
-            && (component.is_some() || scope.product_owner.is_some())
-            && stored.all(|other| other.places == located.places);
+        let places = &located.places;
+        let one_place = stored.all(|DesignInputPlaces { places: other, .. }| {
+            other.own == places.own && other.source == places.source
+        });
+        let settled = one_place
+            && !located.selects_elsewhere
+            && (component.is_some() || scope.product_owner.is_some());
         let spaces = &self.index.records.design_component_naming_spaces;
         let stream = native_stream(&scope.id)?;
         let home = settled
@@ -3079,7 +3085,6 @@ impl<'a> Read<'a> {
             })
             .flatten()
             .and_then(|uuid| self.component_definition(stream, &uuid));
-        let places = &located.places;
         let reach = match home {
             Some(home) => self.home_reach(component, home, Some(places))?,
             None => OperandReach {

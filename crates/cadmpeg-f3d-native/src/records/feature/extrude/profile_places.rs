@@ -24,7 +24,8 @@ pub struct DesignProfilePlaces {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignInputPlaces {
-    /// The selection record of the input.
+    /// The selection record of the input, or for a paste the Design entity
+    /// suffix of the source body.
     pub input: u32,
     /// Body context of the component that the second locator names.
     pub context_id: DesignRelaxedGuidText,

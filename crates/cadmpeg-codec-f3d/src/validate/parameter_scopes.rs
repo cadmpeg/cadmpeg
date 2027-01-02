@@ -236,19 +236,26 @@ pub(super) fn combine_tool_places_hold(scope: &DesignParameterScope) -> bool {
     })
 }
 
-/// Whether each stored pair of places of a `WorkPlane` belongs to one input and
-/// to another record of its reference table, and names two places.
+/// Whether each stored pair of places names two places and belongs to one input:
+/// of a `WorkPlane`, with another record of its reference table, or of a paste,
+/// with one body group.
 pub(super) fn input_places_hold(scope: &DesignParameterScope) -> bool {
     let mut held = HashSet::new();
     scope.input_places.iter().all(|located| {
         let places = &located.places;
         let group = places.group_record_index;
-        scope.kind() == DesignFeatureKind::WorkPlane
-            && located.input != group
-            && scope.names_record(located.input)
-            && scope.names_record(group)
-            && held.insert(located.input)
-            && places.own.keys != places.source.keys
+        let belongs = if scope.kind() == DesignFeatureKind::WorkPlane {
+            located.input != group
+                && scope.names_record(located.input)
+                && scope.names_record(group)
+                && held.insert(located.input)
+        } else {
+            scope.base_feature_construction().is_some_and(|stored| {
+                let mut sources = stored.copy_source_suffixes();
+                sources.any(|source| source == u64::from(located.input))
+            }) && held.insert(group)
+        };
+        belongs && places.own.keys != places.source.keys
     })
 }
 

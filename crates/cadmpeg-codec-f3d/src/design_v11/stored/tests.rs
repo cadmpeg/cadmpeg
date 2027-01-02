@@ -892,3 +892,5 @@ fn a_moved_body_without_a_placement_keeps_its_source() {
     assert_eq!(link.transform, None);
     assert!(stated.lost("the placement of the moved bodies"));
 }
+
+mod copied_components;

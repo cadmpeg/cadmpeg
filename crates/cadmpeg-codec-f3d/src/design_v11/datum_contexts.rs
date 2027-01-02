@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The contexts of the datums, of the body tools of a `Split` and of the inputs
-//! of a datum that a feature picks in another component (cadir-v11.md §5.8).
+//! The contexts of the datums, of the body tools of a `Split`, of the inputs of
+//! a datum and of the copied bodies that a feature picks in another component
+//! (cadir-v11.md §5.8).
 
 use std::collections::BTreeSet;
 
@@ -21,8 +22,8 @@ use crate::loss::F3dLossCode;
 
 /// State the component of each datum that `operation` picks in another
 /// component than its own, of the bodies and the Sketch curves that split a body
-/// or faces, and of the body entities that a datum takes as its inputs. Returns
-/// the operand groups whose places need no further charge: their members are all
+/// or faces, of the body entities that a datum takes as its inputs, and of the
+/// bodies that an `Extract` copies. Returns the operand groups whose places need no further charge: their members are all
 /// such datums or bodies and stand as at the pick, or they are such curves.
 pub(super) fn state(
     ctx: &DecodeContext<'_>,
@@ -37,7 +38,7 @@ pub(super) fn state(
         source,
         bodies: match operation {
             FeatureOperation::Split(_) => Bodies::Tools,
-            FeatureOperation::Datum(_) => Bodies::Inputs,
+            FeatureOperation::Datum(_) | FeatureOperation::Extract(_) => Bodies::Inputs,
             _ => Bodies::Unplaced,
         },
         unplaced: BTreeSet::new(),

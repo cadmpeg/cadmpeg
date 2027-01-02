@@ -58,3 +58,41 @@ fn the_places_of_a_plane_belong_to_one_input_and_its_placement_and_differ() {
     assert!(!hold(&[(INPUTS[0], 140, &["1"])]));
     assert!(!hold(&[(INPUTS[0], PLACEMENT, &[])]));
 }
+
+#[test]
+fn the_places_of_a_paste_belong_to_a_source_body_and_to_one_body_group() {
+    use cadmpeg_f3d_native::records::feature::base_feature::{
+        DesignBaseFeatureConstruction, DesignPasteSource,
+    };
+    use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+
+    let hold = |places: &[(u32, u32, &[&str])]| {
+        let stored = DesignBaseFeatureConstruction::TimelineOwnedBodies {
+            parameter_bodies: Vec::new(),
+            bodies: Vec::new(),
+            owner_record: 39,
+            owner_reference_offset: 0,
+            copy_sources: vec![DesignPasteSource {
+                entity_suffix: 7201,
+                node_guid_offset: 0,
+            }],
+            owner_timeline_name: None,
+            moved_bodies: Vec::new(),
+        };
+        let mut scope = DesignParameterScope::try_empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#40",
+            DesignScopePayload::BaseFeature(Some(stored)),
+            40,
+        )
+        .unwrap();
+        scope.input_places = places
+            .iter()
+            .map(|(input, group, source)| located(*input, *group, source))
+            .collect();
+        input_places_hold(&scope)
+    };
+    assert!(hold(&[(7201, 60, &["1"]), (7201, 61, &["2"])]));
+    assert!(!hold(&[(7201, 60, &["1"]), (7201, 60, &["2"])]));
+    assert!(!hold(&[(7202, 60, &["1"])]));
+    assert!(!hold(&[(7201, 60, &[])]));
+}

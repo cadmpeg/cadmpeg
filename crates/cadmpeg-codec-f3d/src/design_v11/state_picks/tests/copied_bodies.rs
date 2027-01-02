@@ -4,7 +4,9 @@
 use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::feature::{Link, StoredOrigin};
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::selection::{PickTarget, Picked, SetSelection};
+use cadmpeg_ir::design::selection::{
+    Members, OccurrencePath, PickContext, PickTarget, Picked, SetSelection,
+};
 
 use super::*;
 use crate::design_v11::body::tests::Document;
@@ -62,13 +64,28 @@ impl Resolved {
 }
 
 fn paste(input: Option<Topology>) -> Resolved {
+    paste_from(None, input)
+}
+
+/// [`paste`] with the context `context` of each source.
+fn paste_from(context: Option<&PickContext>, input: Option<Topology>) -> Resolved {
     let creator = scope_at(DesignFeatureKind::Extrude, CREATOR);
     let copies = serde_json::from_str(
         r#"{"body_group_record_index":100,"body_group_class_tag":"264","body_group_byte_offset":100,"body_operand_record_indices":[101,102],"body_operand_record_offsets":[126,137],"relation_record_index":103,"relation_class_tag":"264","relation_byte_offset":200,"source_body_entity_suffixes":[41,42],"source_body_entity_suffix_offsets":[225,255],"copied_body_entity_suffixes":[51,52],"copied_body_entity_suffix_offsets":[240,270]}"#,
     )
     .unwrap();
     let scope = scope_at(DesignScopePayload::CopyPasteBodies(Some(copies)), SCOPE);
-    let operation = Document::new([scope.clone()]).stated().operation;
+    let mut operation = Document::new([scope.clone()]).stated().operation;
+    if let (Some(context), FeatureOperation::Extract(extract)) = (context, &mut operation) {
+        let Picks::Named(picks) = &extract.source.picks else {
+            panic!("named sources")
+        };
+        let picks = picks.as_slice().iter().map(|pick| Picked {
+            context: Some(context.clone()),
+            ..pick.clone()
+        });
+        extract.source.picks = Picks::Named(Members::new(picks.collect()).unwrap());
+    }
     let (operation, marks, losses) = settled(creator, scope, operation, input);
     let FeatureOperation::Extract(extract) = &operation else {
         panic!("extract")
@@ -223,4 +240,17 @@ fn the_source_of_a_moved_body_resolves_in_the_input_state() {
         "value.origin.source.picks.value.0.resolved"
     );
     assert!(resolved.charges(F3dLossCode::FeatureBodyDesignLinkAssumed));
+}
+
+/// The context of a source names the component that holds its body.
+#[test]
+fn a_paste_source_with_a_context_keeps_its_body() {
+    let context = PickContext::Occurrence(OccurrencePath(Vec::new()));
+    let resolved = paste_from(Some(&context), Some(held(&[9, 600, 601])));
+    assert_eq!(
+        resolved.bodies(),
+        [600, 601].map(|slot| Some(vec![EntityRef::Body(body(slot))]))
+    );
+    let mut picks = resolved.picks.iter();
+    assert!(picks.all(|pick| pick.context.as_ref() == Some(&context)));
 }
