@@ -97,6 +97,19 @@ impl<'a> DeclaredParameters<'a> {
     }
 }
 
+/// The unit of the scalar of a relation of `family`: an angle or a length.
+pub(super) fn relation_unit(family: FeatureInputRelationFamily) -> ScalarUnit {
+    match family {
+        FeatureInputRelationFamily::Angle => ScalarUnit::Angle,
+        FeatureInputRelationFamily::LineLineDistance
+        | FeatureInputRelationFamily::PointPointDistance
+        | FeatureInputRelationFamily::PointLineDistance
+        | FeatureInputRelationFamily::PointPointHorizontalDistance
+        | FeatureInputRelationFamily::PointPointVerticalDistance
+        | FeatureInputRelationFamily::CircleDiameter => ScalarUnit::Length,
+    }
+}
+
 /// The unit of each scalar of a stream.
 pub(super) struct ScalarUnits<'a> {
     classes: HashMap<&'a str, ScalarUnit>,
@@ -123,20 +136,11 @@ impl<'a> ScalarUnits<'a> {
                 }
             }
         };
-        let relation = |family| match family {
-            FeatureInputRelationFamily::Angle => ScalarUnit::Angle,
-            FeatureInputRelationFamily::LineLineDistance
-            | FeatureInputRelationFamily::PointPointDistance
-            | FeatureInputRelationFamily::PointLineDistance
-            | FeatureInputRelationFamily::PointPointHorizontalDistance
-            | FeatureInputRelationFamily::PointPointVerticalDistance
-            | FeatureInputRelationFamily::CircleDiameter => ScalarUnit::Length,
-        };
         let bindings = lane.relation_bindings.iter();
         let bindings =
-            bindings.map(|binding| (binding.scalar_ref.as_str(), relation(binding.family)));
+            bindings.map(|binding| (binding.scalar_ref.as_str(), relation_unit(binding.family)));
         let instances = lane.relation_instances.iter().flat_map(|instance| {
-            let unit = relation(instance.family);
+            let unit = relation_unit(instance.family);
             instance
                 .scalar_refs()
                 .iter()

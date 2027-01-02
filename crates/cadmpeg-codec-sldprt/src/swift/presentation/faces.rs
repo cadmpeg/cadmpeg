@@ -7,6 +7,7 @@ use cadmpeg_core::decode::View;
 use super::framed_text;
 use crate::declaration::{declaration_at, declarations, Declaration};
 use crate::layout::identity_reference_header as header;
+use crate::resolved_features::parameter_classes::only_assignments;
 use crate::sole::sole;
 use crate::word::{is_class_token, short_class_index, CLASS_TAG_BIT};
 
@@ -221,10 +222,15 @@ impl<'a> Reader<'a> {
             .map(|declared| declared.name)
             .collect::<Vec<_>>();
         let tags = tags.into_iter().collect::<Vec<_>>();
-        if tags.len() != classes.len() {
+        // Without a number there is no declaration to name.
+        if tags.is_empty() && !classes.is_empty() {
             return None;
         }
-        Some(tags.into_iter().zip(classes).collect())
+        let assigned = only_assignments(tags.len(), classes.len(), |_, _| true);
+        tags.into_iter()
+            .zip(assigned)
+            .map(|(tag, at)| Some((tag, *classes.get(at?)?)))
+            .collect()
     }
 
     fn identity_classes(&self) -> impl Iterator<Item = &Declaration<'a>> {

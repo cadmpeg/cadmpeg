@@ -51,6 +51,7 @@ use cadmpeg_ir::scalar::FinitePoint2;
 use super::assembly::is_supplemental_config_lane;
 use super::markers::sketch_marker_offsets;
 use super::measure;
+use super::parameter_classes::only_assignments;
 use super::sketch_lists::{external_pointer, point_record};
 use super::sketch_projection::is_profile_stream_sketch;
 use super::transforms::sketch_entity_locus_points;
@@ -662,11 +663,10 @@ fn tag_kinds_with_declarations<'a>(
         };
         let last = high_position.unwrap_or(order.len());
         let classes = order.get(first..last).unwrap_or_default();
-        if !tags.is_empty() && tags.len() == classes.len() {
-            for (tag, class) in tags.into_iter().zip(classes) {
-                if let Some(kind) = class_kind(class) {
-                    kinds.insert(HandleTag::Class(tag), kind);
-                }
+        let assigned = only_assignments(tags.len(), classes.len(), |_, _| true);
+        for (tag, at) in tags.into_iter().zip(assigned) {
+            if let Some(kind) = at.and_then(|at| class_kind(classes.get(at)?)) {
+                kinds.insert(HandleTag::Class(tag), kind);
             }
         }
     }

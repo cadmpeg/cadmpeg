@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::curve_cells::{is_identity, marker_locus, Locus};
 use super::endpoints::sorted_markers;
+use super::parameter_classes::only_assignments;
 use super::sketch_lists::{curve_list_header, curve_side_tail, CurveSideTail, SketchRecordLists};
 use crate::layout::profile_line_side_words as side_words;
 use crate::word::short_class_index;
@@ -203,10 +204,15 @@ impl SurfaceClasses {
         let mut classified = BTreeMap::new();
         let mut side_inline = None;
         let mut end = false;
-        for (cell, &(_, inline_at, name)) in cells.into_iter().zip(&inline) {
-            if first_use.get(&cell).is_none_or(|first| *first <= inline_at) {
-                return None;
-            }
+        let cells = cells.into_iter().collect::<Vec<_>>();
+        // A class number is used behind the declaration of its class.
+        let assigned = only_assignments(cells.len(), inline.len(), |cell, declaration| {
+            let first = cells.get(cell).and_then(|cell| first_use.get(cell));
+            let at = inline.get(declaration).map(|&(_, at, _)| at);
+            first.zip(at).is_some_and(|(first, at)| *first > at)
+        });
+        for (cell, declaration) in cells.into_iter().zip(assigned) {
+            let &(_, inline_at, name) = inline.get(declaration?)?;
             let is_side = SIDE_CLASSES.contains(&name);
             if is_side {
                 side_inline = Some(inline_at);

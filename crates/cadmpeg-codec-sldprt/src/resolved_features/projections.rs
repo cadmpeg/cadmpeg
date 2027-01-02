@@ -1,7 +1,7 @@
 //! Parameter scalar and compact selection projection.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::parameters::{thin_revolve_scalar_unit, LaneScalars, ScalarUnit};
+use super::parameters::{relation_unit, thin_revolve_scalar_unit, LaneScalars, ScalarUnit};
 use super::relation_geometry::{
     owned_relation_parameters, relation_display_scalar_for_parameter, LaneIds,
     RELATION_DISPLAY_SCALAR_ID_PROPERTY, RELATION_PARAMETER_ID_PROPERTY,
@@ -519,36 +519,22 @@ fn relation_display_parameter_value(
     family: FeatureInputRelationFamily,
     value: f64,
 ) -> Option<(ParameterValue, Option<DimensionDisplay>, String)> {
-    Some(match family {
-        FeatureInputRelationFamily::Angle => {
-            let angle = Angle::new(value)?;
-            (
-                ParameterValue::Angle(angle),
-                None,
-                crate::history::literals::format_angle_rad(angle),
-            )
-        }
-        FeatureInputRelationFamily::CircleDiameter => {
-            let millimetres = Length::new(value * NATIVE_TO_IR)?;
-            (
-                ParameterValue::Length(millimetres),
-                Some(DimensionDisplay::Diameter),
-                diameter_expression(millimetres),
-            )
-        }
-        FeatureInputRelationFamily::LineLineDistance
-        | FeatureInputRelationFamily::PointPointDistance
-        | FeatureInputRelationFamily::PointLineDistance
-        | FeatureInputRelationFamily::PointPointHorizontalDistance
-        | FeatureInputRelationFamily::PointPointVerticalDistance => {
-            let millimetres = Length::new(value * NATIVE_TO_IR)?;
-            (
-                ParameterValue::Length(millimetres),
-                None,
-                crate::history::literals::format_length_mm(millimetres),
-            )
-        }
-    })
+    if relation_unit(family) == ScalarUnit::Angle {
+        let angle = Angle::new(value)?;
+        let expression = crate::history::literals::format_angle_rad(angle);
+        return Some((ParameterValue::Angle(angle), None, expression));
+    }
+    let millimetres = Length::new(value * NATIVE_TO_IR)?;
+    let (display, expression) = if family == FeatureInputRelationFamily::CircleDiameter {
+        (
+            Some(DimensionDisplay::Diameter),
+            diameter_expression(millimetres),
+        )
+    } else {
+        let expression = crate::history::literals::format_length_mm(millimetres);
+        (None, expression)
+    };
+    Some((ParameterValue::Length(millimetres), display, expression))
 }
 
 #[derive(Clone, Copy)]
@@ -665,8 +651,8 @@ pub(crate) fn type_display_relation_parameters(
                 }
             }
         }
-        match family {
-            FeatureInputRelationFamily::Angle => {
+        match relation_unit(family) {
+            ScalarUnit::Angle => {
                 if let Some(crate::design_read::parameters::ParameterValue::Real(value)) =
                     parameter.value
                 {
@@ -678,12 +664,7 @@ pub(crate) fn type_display_relation_parameters(
                         Some(crate::design_read::parameters::ParameterValue::Angle(angle));
                 }
             }
-            FeatureInputRelationFamily::LineLineDistance
-            | FeatureInputRelationFamily::PointPointDistance
-            | FeatureInputRelationFamily::PointLineDistance
-            | FeatureInputRelationFamily::PointPointHorizontalDistance
-            | FeatureInputRelationFamily::PointPointVerticalDistance
-            | FeatureInputRelationFamily::CircleDiameter => {
+            ScalarUnit::Length | ScalarUnit::Native | ScalarUnit::Count => {
                 if let Some(crate::design_read::parameters::ParameterValue::Real(value)) =
                     parameter.value
                 {

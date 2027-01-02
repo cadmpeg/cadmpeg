@@ -15,6 +15,7 @@ use super::names::operand_kind_name;
 use super::operands::{
     coordinate_line_endpoints_with_linked_point, linked_coordinate_line_endpoints,
 };
+use super::parameters::{relation_unit, ScalarUnit};
 use super::relation_loci::{
     at_angle, marker_transform_candidates_by_feature, profile_axis_for_relation,
     profile_loci_by_marker, profile_locus_point, relation_contradicts_geometry,
@@ -2842,8 +2843,8 @@ fn relation_parameter_matches_display_scalar(
     let Some(scalar_value) = scalar.value else {
         return false;
     };
-    match family {
-        FeatureInputRelationFamily::Angle => match parameter.value.as_ref() {
+    if relation_unit(family) == ScalarUnit::Angle {
+        return match parameter.value.as_ref() {
             Some(ParameterValue::Angle(value)) => {
                 same_dimension_angle(value.get(), scalar_value.get())
             }
@@ -2856,28 +2857,19 @@ fn relation_parameter_matches_display_scalar(
                 })
             }
             _ => false,
-        },
-        FeatureInputRelationFamily::CircleDiameter
-        | FeatureInputRelationFamily::LineLineDistance
-        | FeatureInputRelationFamily::PointPointDistance
-        | FeatureInputRelationFamily::PointLineDistance
-        | FeatureInputRelationFamily::PointPointHorizontalDistance
-        | FeatureInputRelationFamily::PointPointVerticalDistance => {
-            match parameter.value.as_ref() {
-                Some(ParameterValue::Length(value)) => {
-                    same_dimension_length(value.get(), scalar_value.get() * NATIVE_TO_IR)
-                }
-                Some(ParameterValue::Integer(value)) => {
-                    crate::history::parameters::eval::exact_integer_f64(*value).is_some_and(
-                        |value| same_dimension_length(value, scalar_value.get() * NATIVE_TO_IR),
-                    )
-                }
-                Some(ParameterValue::Real(value)) => {
-                    same_dimension_length(value.get(), scalar_value.get())
-                }
-                _ => false,
-            }
+        };
+    }
+    match parameter.value.as_ref() {
+        Some(ParameterValue::Length(value)) => {
+            same_dimension_length(value.get(), scalar_value.get() * NATIVE_TO_IR)
         }
+        Some(ParameterValue::Integer(value)) => {
+            crate::history::parameters::eval::exact_integer_f64(*value).is_some_and(|value| {
+                same_dimension_length(value, scalar_value.get() * NATIVE_TO_IR)
+            })
+        }
+        Some(ParameterValue::Real(value)) => same_dimension_length(value.get(), scalar_value.get()),
+        _ => false,
     }
 }
 

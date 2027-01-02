@@ -552,7 +552,9 @@ pub(super) fn has_assignment(
     true
 }
 
-pub(super) fn only_assignments(
+/// The declaration that every order-keeping assignment of the class numbers to
+/// the declarations gives each number; none where they differ or none exists.
+pub(crate) fn only_assignments(
     tokens: usize,
     declarations: usize,
     fits: impl Fn(usize, usize) -> bool,
