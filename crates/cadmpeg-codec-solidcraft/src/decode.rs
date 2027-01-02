@@ -24,12 +24,11 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
-use cadmpeg_ir::provenance::StreamName;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
-use cadmpeg_ir::SourceFidelity;
 use cadmpeg_ir::SourceMeta;
+use cadmpeg_ir::{SourceFidelity, StreamName};
 
 use crate::dialect::FORMAT;
 use crate::document::Header;
@@ -714,7 +713,10 @@ fn package_part<'a>(
     name: &str,
     holds: impl IntoIterator<Item = ArenaClass>,
 ) -> Part<'a> {
-    let bytes = package.stored(name).map_or(&[], View::window);
+    let bytes = match package.stored(name) {
+        Ok(view) => view.window(),
+        Err(_) => &[],
+    };
     let part = Part::at(FORMAT, kind, 0, bytes, holds)
         .named(name)
         .digest_only();

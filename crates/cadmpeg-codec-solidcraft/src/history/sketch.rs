@@ -455,7 +455,7 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
 fn clamped_uniform(count: usize, degree: usize) -> Option<Vec<f64>> {
     let spans = count.checked_sub(degree)?;
     let last_index = count.checked_add(degree)?;
-    let knot_count = last_index.checked_add(1)?;
+    last_index.checked_add(1)?;
     let mut knots = Vec::new();
     let mut step = 0.0;
     let mut steps = 0.0;

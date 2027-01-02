@@ -1112,10 +1112,10 @@ fn select<'a>(
     let features = list(records, "features")?;
     let states = list(records, "states")?;
     let model_bodies = list(records, "model_bodies")?;
-    let names = records
-        .get("names")
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice);
+    let names = match records.get("names").and_then(Value::as_array) {
+        Some(items) => items.as_slice(),
+        None => &[],
+    };
     let Some(last) = features
         .iter()
         .rev()
