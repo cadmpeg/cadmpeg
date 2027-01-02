@@ -787,7 +787,7 @@ pub(super) fn unique_surface_chain(
 ) -> Option<Vec<StandardSurfaceRecord>> {
     let table = standard_surface_record_table(brep);
     let mut chains = table
-        .chains(vec![false; table.records.len()])
+        .chains((0..table.records.len()).map(|_| false).collect())
         .into_iter()
         .filter(|chain| chain.faces == face_count);
     let chain = chains.next()?;
@@ -814,7 +814,7 @@ impl<'a> PointRunPopulations<'a> {
         let mut curve_runs = RowRuns::default();
         let mut vertex_runs = RowRuns::default();
         let mut populations = Vec::new();
-        for roster in table.chains(vec![false; table.records.len()]) {
+        for roster in table.chains((0..table.records.len()).map(|_| false).collect()) {
             let Some(curves) = curve_runs.at(roster.end, |position| {
                 point_run_curve_at(brep, position).map(|(_, end)| (end, 0))
             }) else {

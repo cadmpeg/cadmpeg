@@ -1801,7 +1801,10 @@ fn unique_agreeing_nurbs_pair(
         .filter_map(|(second, start)| start.map(|start| (second, start)))
         .unzip();
     let second_grid = PointGrid::<_, 3>::of(LIFT_TOLERANCE, second_starts);
-    let mut lifts = [vec![None; bindings.len()], vec![None; bindings.len()]];
+    let mut lifts = [
+        (0..bindings.len()).map(|_| None).collect::<Vec<_>>(),
+        (0..bindings.len()).map(|_| None).collect::<Vec<_>>(),
+    ];
     let mut winner = None;
     for (first, first_start) in starts[0].iter().enumerate() {
         let Some(first_start) = first_start else {
