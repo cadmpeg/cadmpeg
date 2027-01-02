@@ -379,14 +379,14 @@ fn a_bodyless_design_reports_its_body_history_tails() {
         let scan =
             crate::container::scan(ctx, cadmpeg_core::decode::View::over_retained(&bytes)).unwrap();
         let mut native = cadmpeg_f3d_native::native::F3dNative::default();
-        let mut ir = cadmpeg_ir::document::CadIr::empty();
+        let ir = cadmpeg_ir::document::CadIr::empty();
         let mut losses = Vec::new();
         crate::decode::store_bodyless_design(
             &scan,
             design,
             &mut native,
             &crate::design::sketches::Sketches::default(),
-            &mut ir,
+            &ir,
             &mut losses,
         )
         .unwrap();

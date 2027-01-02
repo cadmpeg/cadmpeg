@@ -148,7 +148,8 @@ fn a_position_without_references_keeps_the_order_of_a_stream_without_a_timeline(
         scope(2, DesignFeatureKind::Sketch, 1, vec![7]),
     ];
     let order = |scopes: &[DesignParameterScope]| {
-        let order = crate::design::features::ordinals(scopes, &[]);
+        let order =
+            crate::design::features::ordinals(scopes, crate::design::test_support::order_of(&[]));
         let mut positions = order
             .positions
             .into_iter()

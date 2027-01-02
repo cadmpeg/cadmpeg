@@ -3,16 +3,18 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::extrude::reference_aware::target_field_at;
+use super::prologue_fields::nullable_slots;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::FixedScalarFrame;
-use crate::design::decode::scopes::prologue_fields::nullable_slots;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
+use crate::layout::current_extrude_face_target_payload as target_payload;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
-use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::{local_reference_target, lp_ascii_filtered_view};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::chamfer_set::DesignChamferSetSpec;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeExtent;
@@ -47,7 +49,11 @@ pub(super) fn exact_fixed_extrude_parameters(
     }
     exact_ordered_fixed_extrude_lanes(bytes, records, scope, parameters, parameter_owners).or_else(
         || {
-            let owners = reference_aware_lane_owners(bytes, scope.extrude_prologue()?)?;
+            let owners = reference_aware_lane_owners(
+                bytes,
+                scope.extrude_prologue()?,
+                scope.has_typed_references(),
+            )?;
             exact_named_fixed_extrude_lanes(
                 bytes,
                 records,
@@ -180,19 +186,20 @@ fn exact_ordered_fixed_extrude_lanes(
     })
 }
 
-struct ReferenceAwareLaneOwners {
-    profile_offset: Option<u32>,
-    along_distance: Option<u32>,
-    taper_angle: Option<u32>,
-    side_one_offset: Option<u32>,
-    side_two_offset: Option<u32>,
-    against_distance: Option<u32>,
-    side_two_taper_angle: Option<u32>,
+pub(super) struct ReferenceAwareLaneOwners {
+    pub(super) profile_offset: Option<u32>,
+    pub(super) along_distance: Option<u32>,
+    pub(super) taper_angle: Option<u32>,
+    pub(super) side_one_offset: Option<u32>,
+    pub(super) side_two_offset: Option<u32>,
+    pub(super) against_distance: Option<u32>,
+    pub(super) side_two_taper_angle: Option<u32>,
 }
 
-fn reference_aware_lane_owners(
+pub(super) fn reference_aware_lane_owners(
     bytes: &[u8],
     prologue: DesignExtrudePrologue,
+    typed: bool,
 ) -> Option<ReferenceAwareLaneOwners> {
     let DesignExtrudePrologue::ReferenceAware {
         common,
@@ -216,41 +223,51 @@ fn reference_aware_lane_owners(
     ) {
         return None;
     }
-    let slots_at = usize::try_from(operation_offset)
-        .ok()?
-        .checked_add(const { extrude_fields::PROFILE_NORMAL + 3 * 8 })?;
-    let (slots, at) = nullable_slots::<7>(bytes, slots_at, false)?;
+    let (slots, at) = nullable_slots::<7>(
+        bytes,
+        usize::try_from(operation_offset)
+            .ok()?
+            .checked_add(extrude_fields::LEN)?,
+        typed,
+    )?;
+    let reference = |at: usize| local_reference_target(bytes, at, typed);
     if u64::try_from(at).ok()? != side_extent_discriminator_offsets[0] {
         return None;
     }
     let side_one_offset = match side_extent_discriminators[0] {
-        2 => Some(marked_record_reference(bytes, at.checked_add(4)?)?),
+        2 => Some(reference(
+            at.checked_add(target_payload::FIRST_SIDE_OFFSET_REFERENCE)?,
+        )?),
         _ => None,
     };
     let (side_two_offset, side_two_taper_angle) = if extent == DesignExtrudeExtent::TwoSidedToFaces
     {
-        let second =
-            at.checked_add(crate::layout::current_extrude_face_target_payload::SECOND_SIDE_EXTENT)?;
-        if View::u32_le_at(bytes, second)? != 2 {
+        let field = |field| target_field_at(at, field, typed);
+        if View::u32_le_at(bytes, field(target_payload::SECOND_SIDE_EXTENT)?)? != 2 {
             return None;
         }
-        (Some(marked_record_reference(bytes, at.checked_add(crate::layout::current_extrude_face_target_payload::SECOND_SIDE_OFFSET_REFERENCE)?)?),
-            Some(marked_record_reference(bytes, at.checked_add(crate::layout::current_extrude_face_target_payload::SECOND_SIDE_TAPER_REFERENCE)?)?))
+        let taper = field(target_payload::SECOND_SIDE_TAPER_REFERENCE)?;
+        (
+            Some(reference(field(
+                target_payload::SECOND_SIDE_OFFSET_REFERENCE,
+            )?)?),
+            if typed && bytes.get(taper) == Some(&0) {
+                None
+            } else {
+                Some(reference(taper)?)
+            },
+        )
     } else if super::extrude::is_tapered_through_all(prologue) {
         (
             None,
-            marked_record_reference(
-                bytes,
-                at.checked_add(
-                    crate::layout::current_extrude_tapered_through_all_tail::SECOND_TAPER_REFERENCE,
-                )?,
-            ),
+            reference(at.checked_add(
+                crate::layout::current_extrude_tapered_through_all_tail::SECOND_TAPER_REFERENCE,
+            )?),
         )
     } else if extent == DesignExtrudeExtent::TwoSidedDistance {
         (
             None,
-            marked_record_reference(
-                bytes,
+            reference(
                 usize::try_from(side_extent_discriminator_offsets[1])
                     .ok()?
                     .checked_add(4)?,

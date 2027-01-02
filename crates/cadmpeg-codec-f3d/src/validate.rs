@@ -681,7 +681,7 @@ fn validate_loaded(
                 &scope_histories,
             )?;
             let body_recipe_operand_records =
-                validate_body_recipe_operands(ctx.decode, ctx, findings)?;
+                validate_body_recipe_operands(ctx.decode, ctx, findings, &scope_histories)?;
             let edge_operand_records = validate_edge_operands(ctx, findings, &scope_histories)?;
             let edge_treatment_vertex_records =
                 validate_edge_treatment_vertex_operands(ctx, findings, &scope_histories)?;

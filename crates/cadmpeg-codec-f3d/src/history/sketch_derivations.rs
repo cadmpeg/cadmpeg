@@ -66,8 +66,8 @@ use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory, Fam
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::dimensions::{reference_lanes, DesignRecipeReference};
-use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::feature::work_geometry::{
@@ -115,7 +115,7 @@ const DERIVATION_PROJECT_ROLE: u64 = 0x0000_0081_0000_0000;
 
 pub(crate) struct SourceResolutionInputs<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
-    pub(crate) timelines: &'a [DesignFeatureTimeline],
+    pub(crate) order: OrderRecords<'a>,
     pub(crate) headers: &'a OperandHeaderIndex<'a>,
     pub(crate) recipes: &'a [ConstructionRecipe],
     pub(crate) histories: &'a [AsmHistory],
@@ -368,8 +368,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         .iter()
         .filter_map(|scope| Some(((native_stream(&scope.id)?, scope.record_index), scope)))
         .collect();
-    let source_ordinals =
-        crate::design::features::ordinals(inputs.scopes, inputs.timelines).positions;
+    let source_ordinals = crate::design::features::ordinals(inputs.scopes, inputs.order).positions;
     let features = FeatureStates::new(
         inputs.scopes,
         &source_ordinals,
@@ -2886,7 +2885,9 @@ mod tests {
                 &mut derivations,
                 &SourceResolutionInputs {
                     scopes: &scopes,
-                    timelines: &crate::design::test_support::synthetic_feature_timelines(&scopes),
+                    order: crate::design::test_support::order_of(
+                        &crate::design::test_support::synthetic_feature_timelines(&scopes),
+                    ),
                     headers: &header_index,
                     recipes: &recipes,
                     histories,

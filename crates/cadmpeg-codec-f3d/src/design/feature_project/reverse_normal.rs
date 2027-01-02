@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::native_stream;
-use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::feature::path_features::pipe::BODY_GUID;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
@@ -111,9 +111,9 @@ pub(crate) struct UnplacedLinkedScope {
 
 pub(crate) fn unplaced_linked_scopes<'a>(
     scopes: &'a [DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
+    records: OrderRecords<'_>,
 ) -> Vec<UnplacedLinkedScope> {
-    let order = crate::design::features::ordinals(scopes, timelines);
+    let order = crate::design::features::ordinals(scopes, records);
     let ordinals = &order.positions;
     let unread = |stream: &str| {
         order
@@ -164,7 +164,10 @@ mod tests {
             duplicate,
         ];
 
-        let unplaced = super::unplaced_linked_scopes(&scopes, &[timeline(&[40, 41])]);
+        let unplaced = super::unplaced_linked_scopes(
+            &scopes,
+            crate::design::test_support::order_of(&[timeline(&[40, 41])]),
+        );
 
         assert_eq!(
             unplaced,

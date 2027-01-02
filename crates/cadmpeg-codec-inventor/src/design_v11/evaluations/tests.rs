@@ -642,10 +642,12 @@ fn a_state_closes_through_its_undecoded_records() {
         .provenance
         .push(cadmpeg_asm::brep::annotations::AnnotationRecord {
             id: cadmpeg_ir::ids::Identity::new("inventor:brep:spline#20").expect("id"),
-            stream: "RSeStorage/Bfixture:record:3".to_owned(),
-            offset: 0,
-            tag: cadmpeg_asm::brep::annotations::AnnotationTag::Record("spline".to_owned()),
-            derived_fields: Vec::new(),
+            source: Some(cadmpeg_asm::brep::annotations::AnnotationSource {
+                stream: "RSeStorage/Bfixture:record:3".to_owned(),
+                offset: 0,
+                tag: cadmpeg_asm::brep::annotations::AnnotationTag::Record("spline".to_owned()),
+                derived_fields: Vec::new(),
+            }),
         });
     let states = BTreeMap::from([(0, state)]);
     let (losses, retained) = project_retaining(&mut ir, &bodies, &states);

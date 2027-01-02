@@ -38,6 +38,7 @@ fn word(view: &mut View<'_>, expected: u32) -> Option<()> {
 }
 
 const PROFILE_SELECTION_GUID: &str = "9FAA93B5-F87B-468A-BF9A-99C18B84350A";
+const ENTITY_SELECTION_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 const PROFILE_CHAIN_GUID: &str = "E2B2D4F5-6FEC-4B43-9B9F-7A95FF0B9F8C";
 const CURVE_IDENTITY_GUID: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
 const INDEXED_HEADER: usize = 11;
@@ -64,37 +65,66 @@ fn record_body<'a>(
     Some(view)
 }
 
+/// The curves of a profile, and whether the group names each of them by a
+/// selection of its own.
+type ProfileCurves = (Vec<DesignContourCurve>, bool);
+
+fn references(
+    view: &mut View<'_>,
+    types: &StreamTypes<'_>,
+    guid: Option<&str>,
+) -> Option<Vec<u32>> {
+    let count = view.u32_le()?;
+    let count = view.counted(u64::from(count), REFERENCE_LEN)?.get();
+    (0..count)
+        .map(|_| Some(local(view, types, guid)?.value))
+        .collect()
+}
+
 fn profile_curves(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     types: &StreamTypes<'_>,
     group: u32,
-) -> Option<Vec<DesignContourCurve>> {
+) -> Option<ProfileCurves> {
     let body = |record, zero_run| record_body(bytes, records, types, record, zero_run);
+    let curve = |record: u32| {
+        let mut identity = body((record, CURVE_IDENTITY_GUID, 0), IDENTITY_ZEROS)?;
+        let curve = DesignContourCurve {
+            record_index: record,
+            sketch: identity.u64_le()?,
+            curve: identity.u64_le()?,
+        };
+        identity.is_empty().then_some(curve)
+    };
     let mut view = body((group, GROUP_GUID, 1), PROFILE_ZEROS)?;
-    word(&mut view, 1)?;
-    let selection = local(&mut view, types, Some(PROFILE_SELECTION_GUID))?.value;
+    let members = references(&mut view, types, None)?;
+    let chain_of = match members.as_slice() {
+        [] => return None,
+        [member] if types.version_of(*member, PROFILE_SELECTION_GUID) == Some(0) => Some(*member),
+        _ => None,
+    };
+    let Some(selection) = chain_of else {
+        let curves = members
+            .into_iter()
+            .map(|member| {
+                let mut view = body((member, ENTITY_SELECTION_GUID, 1), PROFILE_ZEROS)?;
+                curve(local(&mut view, types, Some(CURVE_IDENTITY_GUID))?.value)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        return Some((curves, true));
+    };
     let mut view = body((selection, PROFILE_SELECTION_GUID, 0), PROFILE_ZEROS)?;
     let chain = local(&mut view, types, Some(PROFILE_CHAIN_GUID))?.value;
     let mut view = body((chain, PROFILE_CHAIN_GUID, 0), PROFILE_ZEROS)?;
     if local(&mut view, types, Some(PROFILE_SELECTION_GUID))?.value != selection {
         return None;
     }
-    let count = view.u32_le()?;
-    let count = view.counted(u64::from(count), REFERENCE_LEN)?.get();
-    let curves = (0..count)
-        .map(|_| {
-            let record = local(&mut view, types, Some(CURVE_IDENTITY_GUID))?.value;
-            let mut identity = body((record, CURVE_IDENTITY_GUID, 0), IDENTITY_ZEROS)?;
-            let curve = DesignContourCurve {
-                record_index: record,
-                sketch: identity.u64_le()?,
-                curve: identity.u64_le()?,
-            };
-            identity.is_empty().then_some(curve)
-        })
+    let curves = references(&mut view, types, Some(CURVE_IDENTITY_GUID))?
+        .into_iter()
+        .map(curve)
         .collect::<Option<Vec<_>>>()?;
-    view.is_empty().then_some(curves)
+    view.is_empty().then_some((curves, false))
 }
 
 pub(super) fn operation(
@@ -180,6 +210,8 @@ pub(super) fn operation(
         .values()
         .any(|index| types.is(*index, BEND_RADIUS_OVERRIDE_GUID));
     let rule = linked_rule(bytes, records, types, settings.value, scope, sources);
+    let (profile_curves, separate_picks) =
+        profile_curves(bytes, records, types, profile_group.value).unwrap_or_default();
     Some(DesignContourFlangeOperation {
         operation,
         carrier: Some(carrier),
@@ -196,8 +228,8 @@ pub(super) fn operation(
             extent,
             side,
             against_owner,
-            profile_curves: profile_curves(bytes, records, types, profile_group.value)
-                .unwrap_or_default(),
+            profile_curves,
+            separate_picks,
             profile_group,
             bend_radius_override,
         }),

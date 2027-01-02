@@ -253,7 +253,7 @@ fn solved(
     let header_index = crate::design::decode::operands::face_sources::indexed_operand_headers(&[]);
     let mut records = ResultRecords::new(&SourceResolutionInputs {
         scopes: &[],
-        timelines: &[],
+        order: crate::design::test_support::order_of(&[]),
         headers: &header_index,
         recipes: &[],
         histories: &[],
@@ -447,7 +447,7 @@ fn component(context: &str, states: &[(usize, usize)]) -> Option<SourceComponent
         (
             &SourceResolutionInputs {
                 scopes: &[],
-                timelines: &[],
+                order: crate::design::test_support::order_of(&[]),
                 headers: &header_index,
                 recipes: &[],
                 histories: &histories,

@@ -8,7 +8,7 @@ Source of truth: [`docs/formats/siemens_nx.md`](../../docs/formats/siemens_nx.md
 Table source: `docs/layouts/nx.toml`.
 
 Covers the SPLMSSTR and legacy CFB containers (§2 and §2.4), the object-model
-and FASTLOAD records (§3.3 and §7.1), the native assembly-placement and
+and FASTLOAD records (§3.3, §3.4, and §7.1), the native assembly-placement and
 display-JT records, and the Toggle and EXTREF container records. The Parasolid
 XT fixed-record layouts are in `docs/layouts/parasolid.toml`.
 
@@ -279,22 +279,6 @@ Spec §2.3 · layout: byte offsets · size: 12 B
 | 4 | 4 | `zero_word` | `bytes[4]` | — | spec | `ff ff ff ff 00 00 00 00 payload_len:u32 BE` |
 | 8 | 4 | `payload_len` | `u32` | big | spec | payload_len:u32 BE`. `payload_len + 12` equals the bounded directory-entry size |
 
-## `om_section_header`
-
-Spec §7.1 · layout: byte offsets · size: 14 B
-
-Signature-relative. `section_end = signature_offset + 16 + payload_size`. An ID-bounded entity index in a standard size-framed part section uses signature offset +14 as its offset base.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `signature` | `bytes[4]` | — | spec | An OM section starts at signature `ff ff ff ff` |
-| 8 | 4 | `payload_size` | `u32` | big | spec | stores `payload_size:u32 BE` at `+8` |
-| 12 | 2 | `om_marker` | `bytes[2]` | — | spec | Bytes `+12..+14` are `OM`. |
-
-Unstated regions:
-
-- `4..8` (4 B): Bytes +4..+8. The spec describes no field between the signature and the payload size.
-
 ## `toggle_information_stream`
 
 Spec §2.2 · layout: byte offsets · size: 5 B
@@ -378,44 +362,46 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 5 | `magic` | `bytes[5]` | big | spec | a7 01 66 32 03 · value `[167, 1, 102, 50, 3]` |
 
-## `rmfastload_prefix`
+## `om_section_prefix`
 
-Spec §7.1 · layout: byte offsets · size: 35 B
+Spec §3.4 · layout: byte offsets · size: 35 B
 
-Entry-relative. The platform bytes begin after the length word. Their length and the following filename length determine the nine-word header start.
-
-Parsed by:
-- `crates/cadmpeg-codec-nx/src/om/rmfastload.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `signature` | `bytes[8]` | — | spec | envelope is `ff ff ff ff 00 00 00 00 payload_len:u32 BE` · value `[255, 255, 255, 255, 0, 0, 0, 0]` |
-| 8 | 4 | `payload_len` | `u32` | big | spec | `payload_len + 12` equal to the directory-entry size |
-| 12 | 4 | `marker` | `bytes[4]` | — | spec | Bytes `+12..+16` are · value `[79, 77, 1, 1]` |
-| 31 | 4 | `platform_length` | `u32` | little | spec | At `+31`, a `u32 LE` |
-
-Unstated regions:
-
-- `16..31` (15 B): Opaque prefix bytes.
-
-## `rmfastload_header`
-
-Spec §7.1 · layout: byte offsets · size: 36 B
-
-Offsets are relative to the first byte after both length-prefixed strings.
+Relative to the start of the section. The platform bytes begin after the length word. Their length and the following file name length determine the start of the nine header words.
 
 Parsed by:
 - `crates/cadmpeg-codec-nx/src/om/rmfastload.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `physical_span_count` | `u32` | little | spec | h[0] = physical_span_count |
-| 4 | 4 | `opaque_word` | `u32` | little | spec | h[1] = opaque word |
-| 8 | 4 | `reserved_word` | `u32` | little | spec | h[2] = 0 · value `0` |
-| 12 | 4 | `class_count` | `u32` | little | spec | h[3] = ordered class-registry count |
-| 16 | 4 | `terminal_row_count` | `u32` | little | spec | h[4] = terminal triple-row count |
-| 20 | 12 | `reserved_words` | `bytes[12]` | little | spec | h[5] = h[6] = h[7] = 0 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
-| 32 | 4 | `terminal_offset` | `u32` | little | spec | h[8] = entry-relative terminal table offset |
+| 0 | 8 | `signature` | `bytes[8]` | — | spec | +0 ff ff ff ff 00 00 00 00 · value `[255, 255, 255, 255, 0, 0, 0, 0]` |
+| 8 | 4 | `payload_size` | `u32` | big | spec | +8 payload_size:u32 BE from byte 12 through the check words |
+| 12 | 4 | `marker` | `bytes[4]` | — | spec | +12 4f 4d 01 01 · value `[79, 77, 1, 1]` |
+| 16 | 4 | `frame_version` | `u32` | big | spec | version of the frame:u32 BE |
+| 20 | 4 | `value_coding` | `u32` | big | spec | coding of the values:u32 BE |
+| 24 | 3 | `flags` | `bytes[3]` | — | spec | three flag bytes; bit 0 of the first one states that member declarations follow the classes |
+| 27 | 4 | `save_time` | `u32` | little | spec | time of the save:u32 LE, in seconds from 1970-01-01 UTC |
+| 31 | 4 | `platform_length` | `u32` | little | spec | two texts, the platform and a file name, each length:u32 LE, text[length] |
+
+## `om_section_words`
+
+Spec §3.4 · layout: byte offsets · size: 36 B
+
+Relative to the first byte after both length-prefixed texts. Places count from byte 12 of the section.
+
+Parsed by:
+- `crates/cadmpeg-codec-nx/src/om/rmfastload.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `record_count` | `u32` | little | spec | Header word 0 is the number of records |
+| 4 | 4 | `main_record` | `u32` | little | spec | word 1 is the ordinal of the record that this link names |
+| 8 | 4 | `word_2` | `u32` | little | spec | Words 2 and 7 have no assigned meaning. |
+| 12 | 4 | `class_count` | `u32` | little | spec | word 3 the number of classes |
+| 16 | 4 | `row_count` | `u32` | little | spec | word 4 the number of rows |
+| 20 | 4 | `foreign_section_count` | `u32` | little | spec | Word 5 is the number of those sections that are in another file |
+| 24 | 4 | `linked_section_count` | `u32` | little | spec | Word 6 is the number of sections that the rows lead to |
+| 28 | 4 | `word_7` | `u32` | little | spec | Words 2 and 7 have no assigned meaning. |
+| 32 | 4 | `row_table_place` | `u32` | little | spec | word 8 the place of the row table |
 
 ## `extract_face_prefix`
 

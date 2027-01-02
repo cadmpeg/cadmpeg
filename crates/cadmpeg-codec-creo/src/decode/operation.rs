@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::UnitVector3;
@@ -159,6 +159,24 @@ pub(super) struct Revolve {
     pub(super) solid: Option<cadmpeg_ir::design::options::BodyForm>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct SweepPath {
+    pub(super) sketch: SketchId,
+    /// The curves in the order of the path, or `None` where their order is
+    /// unread and the path is the sketch.
+    pub(super) curves: Option<Vec<SketchEntityId>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Sweep {
+    pub(super) profile: Profile,
+    pub(super) path: Option<SweepPath>,
+    pub(super) effect: Effect,
+    pub(super) solid: Option<cadmpeg_ir::design::options::BodyForm>,
+    /// Whether only the feature form states the sweep, without its recipe.
+    pub(super) form_only: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum HoleForm {
     Simple,
@@ -229,7 +247,30 @@ pub(super) struct Round {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Chamfer {
     pub(super) edges: Edges,
-    pub(super) distance: Option<PositiveLength>,
+    pub(super) size: Option<ChamferSize>,
+    /// The faces that carry the first value of a two-value size.
+    pub(super) reference: Faces,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum ChamferSize {
+    Distance(PositiveLength),
+    Distances(PositiveLength, PositiveLength),
+    DistanceAngle(PositiveLength, InteriorAngle),
+}
+
+impl Chamfer {
+    pub(super) fn is_incomplete(&self) -> bool {
+        self.edges == Operand::Unread
+            || self.edges.is_native()
+            || match self.size {
+                None => true,
+                Some(ChamferSize::Distance(_)) => false,
+                Some(ChamferSize::Distances(..) | ChamferSize::DistanceAngle(..)) => {
+                    self.reference == Operand::Unread
+                }
+            }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,6 +312,17 @@ impl PlaneFrame {
             x_axis: UnitVector3::normalized_nonzero(self.u_axis.into())?,
         })
     }
+}
+
+/// A feature that is the mirror image of an earlier feature.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct MirrorCopy {
+    pub(super) source: FeatureId,
+    /// The datum plane feature that the record names as the mirror plane.
+    pub(super) plane_feature: Option<FeatureId>,
+    pub(super) plane: Option<PlaneFrame>,
+    /// The profile that the copy has of its own.
+    pub(super) profile: Profile,
 }
 
 /// The right-handed orthonormal frame of a coordinate system.
@@ -352,6 +404,7 @@ pub(super) enum Operation {
     StoredGeometry,
     Extrude(Extrude),
     Revolve(Revolve),
+    Sweep(Sweep),
     Hole(Hole),
     Round(Round),
     Chamfer(Chamfer),
@@ -379,6 +432,7 @@ pub(super) enum Operation {
     BoundaryBlend,
     Intersect,
     Mirror,
+    MirrorCopy(MirrorCopy),
     TreeNode(TreeNode),
     ClassStep(super::feature_history::class_steps::ClassStep),
     Helix(Helix),
@@ -405,6 +459,14 @@ impl Operation {
                     if scale_checked(&mut placed.origin, scale).is_err() {
                         *frame = None;
                         dropped.push("datum plane origin");
+                    }
+                }
+            }
+            Self::MirrorCopy(MirrorCopy { plane, .. }) => {
+                if let Some(placed) = plane {
+                    if scale_checked(&mut placed.origin, scale).is_err() {
+                        *plane = None;
+                        dropped.push("mirror plane origin");
                     }
                 }
             }
@@ -496,12 +558,20 @@ impl Operation {
                     }
                 }
             }
-            Self::Chamfer(Chamfer { distance, .. }) => {
-                if let Some(length) = distance {
-                    if scale_checked(length, scale).is_err() {
-                        *distance = None;
-                        dropped.push("chamfer distance");
+            Self::Chamfer(Chamfer { size, .. }) => {
+                let overflowed = match size {
+                    Some(ChamferSize::Distance(length) | ChamferSize::DistanceAngle(length, _)) => {
+                        scale_checked(length, scale).is_err()
                     }
+                    Some(ChamferSize::Distances(first, second)) => {
+                        scale_checked(first, scale).is_err()
+                            || scale_checked(second, scale).is_err()
+                    }
+                    None => false,
+                };
+                if overflowed {
+                    *size = None;
+                    dropped.push("chamfer distance");
                 }
             }
             Self::Shell { thickness, .. } => {
@@ -545,6 +615,7 @@ impl Operation {
             }
             Self::Sketch(_)
             | Self::StoredGeometry
+            | Self::Sweep(_)
             | Self::Draft { .. }
             | Self::Merge { .. }
             | Self::Fill(_)
@@ -571,6 +642,11 @@ impl Operation {
             Self::Round(Round { edges, .. }) | Self::Chamfer(Chamfer { edges, .. }) => {
                 Box::new(edges.producers())
             }
+            Self::MirrorCopy(MirrorCopy {
+                source,
+                plane_feature,
+                ..
+            }) => Box::new(std::iter::once(source).chain(plane_feature)),
             _ => Box::new(std::iter::empty()),
         };
         for feature in named {

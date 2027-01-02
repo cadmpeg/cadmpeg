@@ -2203,6 +2203,30 @@ source = "spec"
 anchor = "| 26 | `u32` `0` or `4`, only in the 30-byte form |"
 
 [[record]]
+name = "embedded_spline_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/origin_proxy.rs"
+section = "5.5"
+anchor = "The marker of an embedded spline is"
+size = 51
+note = "Offsets start at the marker, which has no fixed offset in the proxy."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "bytes[19]"
+value = [0x02, 0x00, 0x43, 0x83, 0x94, 0xe1, 0xd3, 0xcd, 0x11, 0x8a, 0xea, 0x08, 0x00, 0x36, 0x01, 0xb4, 0x4a, 0x00, 0x00]
+source = "spec"
+anchor = "`02 00 43 83 94 E1 D3 CD 11 8A EA 08 00 36 01 B4 4A 00 00`"
+
+[[record.field]]
+name = "body"
+offset = 19
+type = "bytes[32]"
+source = "spec"
+anchor = "The spline body of §5.2 follows this marker."
+
+[[record]]
 name = "sketch_dim_header"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs"
@@ -2418,7 +2442,7 @@ kind = "byte"
 size = 22
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs"
 section = "5.5"
-anchor = "An entry of 22 bytes stores no selector."
+anchor = "A two-operand record with the count at `88` stores a point index at entry offset 18."
 
 [[record.field]]
 name = "entity"
@@ -2429,8 +2453,15 @@ anchor = "Each entry starts with the `u32` curve identifier."
 
 [[record.gap]]
 offset = 4
-size = 18
-note = "Uninterpreted operand bytes."
+size = 14
+note = "Uninterpreted bytes before the point index."
+
+[[record.field]]
+name = "point_index"
+offset = 18
+type = "u32"
+source = "spec"
+anchor = "A two-operand record with the count at `88` stores a point index at entry offset 18."
 
 [[record]]
 name = "sketch_dim_after_operands"
@@ -2451,7 +2482,7 @@ offset = 8
 type = "u32"
 source = "spec"
 anchor = "the `u32` eight bytes after the last operand names a reference line,"
-note = "Read at the count offsets 144, 124, 112, 92 and 88."
+note = "Read at the count offsets 144, 124, 112, 100, 92 and 88. An angle with one operand reads only when the word is zero."
 
 [[record.gap]]
 offset = 12
@@ -2937,6 +2968,62 @@ offset = 69
 type = "f64"
 source = "spec"
 anchor = "When present, the `f64` at offset 69 is the finite axis length in"
+
+[[record]]
+name = "ref_axis_source"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/axis_source.rs"
+section = "6.4"
+anchor = "The full form of the axis object holds one source block of 48 bytes"
+size = 48
+note = "Offsets are from the start of the block. The start varies with the length of the axis object."
+
+[[record.field]]
+name = "class_id"
+offset = 0
+type = "bytes[16]"
+value = [0xd0, 0x81, 0x00, 0xd6, 0x01, 0x12, 0xce, 0x11, 0x8e, 0x3b, 0x08, 0x00, 0x36, 0x01, 0xec, 0x31]
+source = "spec"
+anchor = "| 0 | class identifier `D0 81 00 D6 01 12 CE 11 8E 3B 08 00 36 01 EC 31` |"
+
+[[record.field]]
+name = "opening"
+offset = 16
+type = "u32"
+value = 16
+source = "spec"
+anchor = "| 16 | `u32` `16` |"
+
+[[record.field]]
+name = "mark"
+offset = 20
+type = "u32"
+value = 0x80000000
+source = "spec"
+anchor = "| 20 | `u32` `0x80000000` |"
+
+[[record.field]]
+name = "source"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "| 24 | `u32` identifier of the source object |"
+
+[[record.field]]
+name = "end_id"
+offset = 28
+type = "bytes[16]"
+value = [0xc0, 0xfd, 0x6a, 0xa1, 0xc5, 0xae, 0xcd, 0x11, 0x8b, 0xa4, 0x08, 0x00, 0x36, 0x24, 0xfc, 0x01]
+source = "spec"
+anchor = "| 28 | identifier `C0 FD 6A A1 C5 AE CD 11 8B A4 08 00 36 24 FC 01` |"
+
+[[record.field]]
+name = "closing"
+offset = 44
+type = "u32"
+value = 16
+source = "spec"
+anchor = "| 44 | `u32` `16` |"
 
 [[record]]
 name = "pattern_group"
@@ -6526,34 +6613,64 @@ size = 42
 
 [[record.gap]]
 offset = 0
-size = 18
-note = "§5.2 states no field before the pole count."
+size = 10
+note = "§5.2 states no field before the spline body."
+
+[[record.field]]
+name = "body"
+offset = 10
+type = "bytes[32]"
+source = "spec"
+anchor = "The spline body starts at object offset 10."
+
+[[record]]
+name = "spline_body_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/spline_record.rs"
+section = "5.2"
+anchor = "The spline body starts at object offset 10."
+size = 32
+note = "Offsets start at the spline body. The poles, one byte, the knot count, the multiplicities and the knots follow from `first_pole_x`."
+
+[[record.field]]
+name = "first_word"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "| 0 | `u32` `1` or `2`, not part of the curve |"
+
+[[record.field]]
+name = "flags"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "| 4 | `u32` flag word, not part of the curve |"
 
 [[record.field]]
 name = "pole_count"
-offset = 18
+offset = 8
 type = "u32"
 source = "spec"
-anchor = "The `u32` at object offset 18 is the pole count `n`."
+anchor = "| 8 | `u32` pole count `n` |"
 
 [[record.gap]]
-offset = 22
+offset = 12
 size = 4
 note = "§5.2 states no field between the pole count and the first pole."
 
 [[record.field]]
 name = "first_pole_x"
-offset = 26
+offset = 16
 type = "f64"
 source = "spec"
-anchor = "The poles follow from offset 26 as `n` pairs of `f64` x and y in the profile frame."
+anchor = "| 16 | `n` pairs of `f64` x and y in the profile frame |"
 
 [[record.field]]
 name = "first_pole_y"
-offset = 34
+offset = 24
 type = "f64"
 source = "spec"
-anchor = "The poles follow from offset 26 as `n` pairs of `f64` x and y in the profile frame."
+anchor = "| 16 | `n` pairs of `f64` x and y in the profile frame |"
 
 [[record]]
 name = "part_copy"

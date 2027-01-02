@@ -96,10 +96,20 @@ fn history_scope(
     state: i64,
     previous: Option<i64>,
 ) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
-    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+    scope_of(DesignFeatureKind::Hole, record_index, state, previous)
+}
+
+fn scope_of(
+    kind: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
+    record_index: u32,
+    state: i64,
+    previous: Option<i64>,
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
+    use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
     let mut scope = DesignParameterScope::try_empty(
         &format!("f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-scope#{record_index}"),
-        DesignFeatureKind::Hole,
+        kind,
         record_index,
     ).unwrap();
     scope
@@ -259,4 +269,60 @@ fn a_stream_without_a_readable_order_leaves_the_other_streams_checked() {
             assert!(findings.iter().any(|finding| finding.message == message));
         }
     });
+}
+
+/// Two source-pair scopes of the first timeline item stand beside a scope of
+/// the second one. A document without the Design body map places a pair only by
+/// its snapshot, and the order check covers the scopes with a place.
+#[test]
+fn a_source_pair_without_a_known_hold_gives_no_order_finding() {
+    use cadmpeg_core::decode::DecodeDepth;
+    use cadmpeg_f3d_native::records::feature::derived_base::{
+        DesignDerivedBaseSnapshot, DesignDerivedBaseSource,
+    };
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+    use cadmpeg_f3d_native::records::identity::Located;
+
+    let located = |value| Located { value, offset: 0 };
+    let pair = |record_index, states: [i64; 2], snapshot| {
+        let mut scope = scope_of(
+            DesignFeatureKind::native("Derived Base Feature"),
+            record_index,
+            states[1],
+            Some(states[0]),
+        );
+        scope.derived_base_source = Some(DesignDerivedBaseSource {
+            parameter_body: located(1),
+            result_body: located(u64::from(record_index) + 100),
+            owner_record: located(101),
+            source_body: located(2),
+            result_repeat_offset: 0,
+            snapshot,
+        });
+        scope
+    };
+    let captured = Some(DesignDerivedBaseSnapshot { body_slot: 1 });
+    for (later, snapshot, forward) in [
+        (history_scope(100, 9, Some(8)), None, 0),
+        (history_scope(100, 9, Some(8)), captured.clone(), 0),
+        (history_scope(100, 7, None), None, 0),
+        (history_scope(100, 7, None), captured, 1),
+    ] {
+        let mut native = forward_history_native();
+        assert!(native.design_body_bindings.is_empty());
+        native.design_parameter_scopes =
+            vec![later, pair(202, [7, 8], snapshot), pair(203, [4, 5], None)];
+        let findings = crate::test_support::with_decode_context(|service_ctx| {
+            let mut ir = cadmpeg_ir::CadIr::empty();
+            ir.set_scope(DecodeDepth::Design.scope());
+            let ctx = super::validation_ctx(&ir, &native, service_ctx);
+            let mut findings = Vec::new();
+            super::super::design_records::validate_feature_timelines(&ctx, &mut findings).unwrap();
+            findings
+        });
+        let expected =
+            vec!["Fusion Design history edge runs forward in its feature timeline"; forward];
+        let found = findings.iter().map(|finding| finding.message.as_str());
+        assert_eq!(found.collect::<Vec<_>>(), expected);
+    }
 }

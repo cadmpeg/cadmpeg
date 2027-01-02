@@ -361,10 +361,8 @@ pub(super) fn validate_feature_timelines(
     if !ctx.holds_design_intent() {
         return Ok(());
     }
-    let order = crate::design::features::ordinals(
-        &native.design_parameter_scopes,
-        &native.design_feature_timelines,
-    );
+    let order =
+        crate::design::features::ordinals(&native.design_parameter_scopes, native.order_records());
     for (unread, _) in &order.unread_streams {
         let entity = native
             .design_parameter_scopes
