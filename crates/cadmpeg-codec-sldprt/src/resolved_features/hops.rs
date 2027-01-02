@@ -5,6 +5,7 @@
 
 use crate::sole::sole;
 use crate::word::{class_tag_at, CLASS_TAG_BIT};
+use cadmpeg_core::bytes::take_front;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
 
@@ -257,11 +258,10 @@ pub(crate) fn face_list_prefix(mut values: &[i64]) -> Vec<&[i64]> {
         let Some(len) = words.checked_add(4) else {
             break;
         };
-        let Some((list, rest)) = values.split_at_checked(len) else {
+        let Some(list) = take_front(&mut values, len) else {
             break;
         };
         lists.push(list);
-        values = rest;
     }
     lists
 }

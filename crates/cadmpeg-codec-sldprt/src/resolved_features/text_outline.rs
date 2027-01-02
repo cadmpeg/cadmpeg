@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The curves of a sketch text's stored glyph outline (§2.3).
 
+use cadmpeg_core::bytes::take_front;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
@@ -45,8 +46,7 @@ pub(super) fn curves(
             let mut curves = Vec::new();
             for _ in 0..*loop_counts.next()? {
                 let (&kind, &count) = segments.next()?;
-                let (own, rest) = points.split_at_checked(usize::try_from(count).ok()?)?;
-                points = rest;
+                let own = take_front(&mut points, usize::try_from(count).ok()?)?;
                 let [left, down, height] = character.position;
                 let placed = own
                     .iter()

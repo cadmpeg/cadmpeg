@@ -4,7 +4,7 @@
 //! (§5.4, §5.5).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::bytes::{take_at, take_front};
 use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasher, Hash};
@@ -503,10 +503,9 @@ impl Topology {
         macro_rules! take {
             ($($field:ident $arm:ident),*) => {
                 $(
-                    let Some((arena, rest)) = slots.split_at_checked(self.$field.len()) else {
+                    let Some(arena) = take_front(&mut slots, self.$field.len()) else {
                         return Ok(extent);
                     };
-                    slots = rest;
                     extent.$field = selected(self.$field, arena, &visited, None).collect();
                 )*
             };

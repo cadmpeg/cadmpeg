@@ -13,6 +13,7 @@ use crate::card::CARD_WIDTH;
 use crate::directory::{
     entry_fields, integer_field, render_field, DirectoryFieldSlot, MAX_POINTER_SEQUENCE,
 };
+use cadmpeg_core::bytes::{take_at_checked, RangeError};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
@@ -515,12 +516,11 @@ fn parse_data_entity(
             return Err(malformed("a non-null entity has zero Parameter Data lines"));
         }
     } else {
-        let end = cursor
-            .checked_add(line_count)
-            .ok_or_else(|| malformed("Parameter Data line range overflows"))?;
-        let source_lines = lines
-            .get(cursor..end)
-            .ok_or_else(|| malformed("Parameter Data lines end before the declared count"))?;
+        let source_lines =
+            take_at_checked(lines, &mut cursor, line_count).map_err(|error| match error {
+                RangeError::Overflow => malformed("Parameter Data line range overflows"),
+                _ => malformed("Parameter Data lines end before the declared count"),
+            })?;
         let mut state = ParameterLexState::default();
         let mut terminated = false;
         for line in source_lines {
@@ -544,7 +544,6 @@ fn parse_data_entity(
                 "Parameter Data record has no record delimiter in its declared lines",
             ));
         }
-        cursor = end;
     }
     Ok((
         DataEntity {

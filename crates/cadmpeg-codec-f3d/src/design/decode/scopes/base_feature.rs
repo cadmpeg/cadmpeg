@@ -597,20 +597,16 @@ fn read_base_feature_entry_at(
     bytes: &[u8],
     cursor: &mut usize,
 ) -> Option<DesignBaseFeatureEntry<u64>> {
-    let at = *cursor;
-    if bytes.get(at) != Some(&1) {
+    let value_at = cursor.checked_add(result_body_entry::REFERENCE_VALUE)?;
+    let row = take_at(bytes, cursor, result_body_entry::LEN)?;
+    if row.first() != Some(&1) {
         return None;
     }
-    let entry = DesignBaseFeatureEntry {
-        value: View::u64_le_at(bytes, at.checked_add(result_body_entry::REFERENCE_VALUE)?)?,
-        offset: u64::try_from(at.checked_add(result_body_entry::REFERENCE_VALUE)?).ok()?,
-        field: local_reference_field(bytes.get(
-            at.checked_add(result_body_entry::REFERENCE_FIELD)?
-                ..at.checked_add(result_body_entry::LEN)?,
-        )?)?,
-    };
-    *cursor = at.checked_add(result_body_entry::LEN)?;
-    Some(entry)
+    Some(DesignBaseFeatureEntry {
+        value: View::u64_le_at(row, result_body_entry::REFERENCE_VALUE)?,
+        offset: u64::try_from(value_at).ok()?,
+        field: local_reference_field(row.get(result_body_entry::REFERENCE_FIELD..)?)?,
+    })
 }
 
 fn marked_null_reference_flag(bytes: &[u8], at: usize) -> Option<bool> {
