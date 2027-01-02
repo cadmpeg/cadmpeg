@@ -924,3 +924,36 @@ fn t25_digest_cache_enforces_aggregate_cap_with_exact_uncached_fallback() {
     }
     assert!(capped.total_bytes() > 0 && capped.total_bytes() <= 4096);
 }
+
+/// An identity that two arenas hold is listed once, in order, with one worker
+/// and with many.
+#[test]
+fn sorted_ids_list_an_identity_of_two_arenas_once() {
+    let mut topology = cadmpeg_ir::brep::Topology::default();
+    let id = |n: usize| format!("f3d:brep:entity#{n}");
+    topology.points = (0..70_000)
+        .rev()
+        .map(|n| {
+            cadmpeg_ir::topology::Point::new(
+                cadmpeg_ir::ids::PointId::mint(id(n)).unwrap(),
+                FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                None,
+            )
+        })
+        .collect();
+    topology.bodies = vec![cadmpeg_ir::topology::Body::new(
+        cadmpeg_ir::ids::BodyId::mint(id(17)).unwrap(),
+        cadmpeg_ir::topology::BodyKind::Solid,
+    )];
+    let mut expected = (0..70_000).map(id).collect::<Vec<_>>();
+    expected.sort_unstable();
+
+    let sorted = || {
+        super::super::steps::Current::new(&topology)
+            .sorted_ids()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(cadmpeg_core::parallelism::serially(sorted), expected);
+    assert_eq!(sorted(), expected);
+}

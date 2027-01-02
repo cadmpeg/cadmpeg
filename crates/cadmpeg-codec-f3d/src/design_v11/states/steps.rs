@@ -1328,6 +1328,9 @@ pub(super) struct Versions<'c> {
     procedural_curves: FastMap<&'c str, HeadMatch<cadmpeg_ir::geometry::ProceduralCurve>>,
 }
 
+/// Identities that one worker sorts before the merge.
+const SORTED_ID_RUN: usize = 1 << 16;
+
 macro_rules! versions {
     ($($field:ident $arm:ident),*) => {
         #[derive(Clone, Copy)]
@@ -1459,9 +1462,20 @@ macro_rules! versions {
                             });
                         }
                     )*
-                    refs.sort_unstable_by(|left, right| {
+                    let by_id = |left: &SortedRecordRef, right: &SortedRecordRef| {
                         left.id(records).cmp(right.id(records))
-                    });
+                    };
+                    if refs.len() > SORTED_ID_RUN {
+                        let runs = refs.chunks_mut(SORTED_ID_RUN).collect();
+                        cadmpeg_core::parallelism::Schedule::at_once(
+                            cadmpeg_core::parallelism::parallelism(),
+                        )
+                        .map_owned(runs, |run: &mut [SortedRecordRef]| {
+                            run.sort_unstable_by(by_id);
+                        });
+                    }
+                    // A stable sort merges the sorted runs.
+                    refs.sort_by(by_id);
                     refs.dedup_by(|left, right| left.id(records) == right.id(records));
                     refs
                 })
@@ -1630,6 +1644,12 @@ impl<'c> Current<'c> {
         local_index: usize,
     ) -> Option<GlobalRowHandle> {
         self.index().global_handle(arena, local_index)
+    }
+
+    /// Sorts the identities on the whole pool. A walk calls this before its
+    /// threads need the order, because they would wait on one of them to sort.
+    pub(crate) fn sort_ids(&self) {
+        self.sorted();
     }
 
     pub(crate) fn sorted_ids(&self) -> impl Iterator<Item = &'c str> + '_ {

@@ -4529,6 +4529,7 @@ impl<'r> Reader<'r, '_> {
             }
         };
         let current = current_index.view(ir);
+        current.current.sort_ids();
         let spaces = histories
             .iter()
             .map(|history| history.space.as_str())
