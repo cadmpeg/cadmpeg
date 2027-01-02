@@ -37,6 +37,7 @@ const EPS_HOLE_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
+use crate::resolved_features::stream_votes::StreamVotes;
 
 fn hole_position_sketch_source(
     feature: &crate::records::Feature,
@@ -89,12 +90,27 @@ fn hole_position_sketch_source(
     unanimous(sources.chain(children))
 }
 
+/// The source of the position sketch of `hole`: the vote of the streams that
+/// name one.
+fn voted_position_source(
+    hole: &crate::records::Feature,
+    lanes: &[NamedLane<'_>],
+    votes: &StreamVotes,
+) -> Option<u32> {
+    votes.stored(
+        lanes
+            .iter()
+            .map(|named| (named.0, hole_position_sketch_source(hole, named))),
+    )
+}
+
 pub(crate) fn enrich_history_hole_constructions(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) {
     for history in histories {
-        let profiles = hole_profiles(history, lanes)
+        let profiles = hole_profiles(history, lanes, votes)
             .into_iter()
             .map(|(hole, profile)| (hole, profile.source_text()))
             .collect::<Vec<_>>();
@@ -110,6 +126,7 @@ pub(crate) fn enrich_history_hole_constructions(
 pub(crate) fn hole_profiles<'a>(
     history: &'a crate::records::FeatureHistory,
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) -> Vec<(usize, &'a crate::records::Feature)> {
     let named = named_lanes(lanes);
     let mut found = Vec::new();
@@ -125,6 +142,7 @@ pub(crate) fn hole_profiles<'a>(
             &named,
             &is_hole_profile_construction,
             false,
+            votes,
         ) {
             Some(profile)
         } else {
@@ -231,12 +249,9 @@ fn hole_profile_from_position_source<'a>(
     lanes: &[NamedLane<'_>],
     profile_matches: &impl Fn(&'a crate::records::Feature) -> bool,
     serialized_only: bool,
+    votes: &StreamVotes,
 ) -> Option<(&'a crate::records::Feature, u8)> {
-    let source = unanimous(
-        lanes
-            .iter()
-            .filter_map(|lane| hole_position_sketch_source(feature, lane)),
-    )?;
+    let source = voted_position_source(feature, lanes, votes)?;
     let unique_position = || {
         sole(history.features.iter().filter(|candidate| {
             (candidate.source_value() == Some(source) || candidate.source_ordinal() == source)
@@ -371,6 +386,7 @@ fn hole_profile_from_position_source<'a>(
 pub(crate) fn serialized_hole_profiles<'a>(
     history: &'a crate::records::FeatureHistory,
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
     profile_matches: &impl Fn(&'a crate::records::Feature) -> bool,
 ) -> Vec<(&'a crate::records::Feature, &'a crate::records::Feature)> {
     let named = named_lanes(lanes);
@@ -383,11 +399,15 @@ pub(crate) fn serialized_hole_profiles<'a>(
                 && !hole.properties.contains_key("DissectableChildren")
         })
         .filter_map(|hole| {
-            let (profile, rank) =
-                hole_profile_from_position_source(hole, history, &named, profile_matches, true)?;
-            let position = named
-                .iter()
-                .find_map(|lane| hole_position_sketch_source(hole, lane))?;
+            let (profile, rank) = hole_profile_from_position_source(
+                hole,
+                history,
+                &named,
+                profile_matches,
+                true,
+                votes,
+            )?;
+            let position = voted_position_source(hole, &named, votes)?;
             let source = hole.source_value()?;
             let profile_source = profile.source_value()?;
             let between =
@@ -779,7 +799,7 @@ pub(crate) fn enrich_history_cosmetic_thread_diameters_without_hole_construction
     mut observed: impl FnMut(&str, &str),
 ) {
     let mut projection = histories.to_vec();
-    enrich_history_hole_constructions(&mut projection, lanes);
+    enrich_history_hole_constructions(&mut projection, lanes, &StreamVotes::default());
     enrich_history_cosmetic_thread_diameters(&mut projection, lanes);
     let mut fallback_parameters = HashMap::new();
     for feature in projection.iter().flat_map(|history| &history.features) {
@@ -1151,11 +1171,12 @@ impl<'a> HolePositionSketches<'a> {
         Self { lanes, by_source }
     }
 
-    pub(crate) fn of(&self, hole: &crate::records::Feature) -> Option<&'a crate::records::Feature> {
-        let sources = self.lanes.iter();
-        self.named(unanimous(
-            sources.filter_map(|lane| hole_position_sketch_source(hole, lane)),
-        )?)
+    pub(crate) fn of(
+        &self,
+        hole: &crate::records::Feature,
+        votes: &StreamVotes,
+    ) -> Option<&'a crate::records::Feature> {
+        self.named(voted_position_source(hole, &self.lanes, votes)?)
     }
 
     pub(super) fn named(&self, source: u32) -> Option<&'a crate::records::Feature> {

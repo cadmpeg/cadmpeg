@@ -110,7 +110,9 @@ pub(crate) fn enrich_history_semantic(
         histories, lanes, true, &mut votes,
     );
     if matches!(mode, HistoryEnrichment::Read(_)) {
-        crate::resolved_features::holes::enrich_history_hole_constructions(histories, lanes);
+        crate::resolved_features::holes::enrich_history_hole_constructions(
+            histories, lanes, &votes,
+        );
     }
     let mut datums = Datums::read(histories, lanes, part.length_unit, &mut votes)?;
     datums.state_distances(histories);

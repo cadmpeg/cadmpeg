@@ -45,6 +45,11 @@ impl StreamVotes {
         }
     }
 
+    /// The slot of the active configuration.
+    pub(crate) fn active(&self) -> Option<usize> {
+        self.active
+    }
+
     pub(crate) fn is_active(&self, lane: &FeatureInputLane) -> bool {
         lane.is_of(self.active)
     }

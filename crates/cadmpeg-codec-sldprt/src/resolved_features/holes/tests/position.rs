@@ -13,6 +13,7 @@ use crate::resolved_features::holes::{
 use crate::resolved_features::parameters::enrich_history_parameters;
 use crate::resolved_features::scalars::FeatureObjectNames;
 use crate::resolved_features::stream_votes::StreamVotes;
+use crate::resolved_features::stream_votes::StreamVotes;
 use std::collections::BTreeMap;
 
 fn position_source(hole: &Feature, lane: &FeatureInputLane) -> Option<u32> {
@@ -195,23 +196,33 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
         },
     ]);
 
-    assert!(
-        serialized_hole_profiles(&history, &[lane.clone()], &|candidate| {
-            candidate.id == "native-profile-sketch"
-        })
-        .is_empty()
-    );
+    assert!(serialized_hole_profiles(
+        &history,
+        &[lane.clone()],
+        &StreamVotes::default(),
+        &|candidate| { candidate.id == "native-profile-sketch" }
+    )
+    .is_empty());
     let mut bounded = history.clone();
     bounded.features[2].source_id = FeatureSource::from_value(8);
     let mut bounded_lane = lane.clone();
     bounded_lane.names[2].object_id = ObjectId::from_value(8);
-    let profiles = serialized_hole_profiles(&bounded, &[bounded_lane.clone()], &|candidate| {
-        candidate.id == "native-profile-sketch"
-    });
+    let profiles = serialized_hole_profiles(
+        &bounded,
+        &[bounded_lane.clone()],
+        &StreamVotes::default(),
+        &|candidate| candidate.id == "native-profile-sketch",
+    );
     assert_eq!(profiles.len(), 1);
     assert_eq!(profiles[0].0.id, "native-hole");
     assert_eq!(profiles[0].1.id, "native-profile-sketch");
-    assert!(serialized_hole_profiles(&bounded, &[bounded_lane.clone()], &|_| false).is_empty());
+    assert!(serialized_hole_profiles(
+        &bounded,
+        &[bounded_lane.clone()],
+        &StreamVotes::default(),
+        &|_| false
+    )
+    .is_empty());
 
     let mut preceding = history.clone();
     preceding.features[0].source_id = FeatureSource::from_value(13);
@@ -222,9 +233,12 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
     let hole_trailer = 6 + "Hole".encode_utf16().count() * 2;
     preceding_lane.native_payload[hole_trailer + 8..hole_trailer + 12]
         .copy_from_slice(&13u32.to_le_bytes());
-    let profiles = serialized_hole_profiles(&preceding, &[preceding_lane], &|candidate| {
-        candidate.id == "native-profile-sketch"
-    });
+    let profiles = serialized_hole_profiles(
+        &preceding,
+        &[preceding_lane],
+        &StreamVotes::default(),
+        &|candidate| candidate.id == "native-profile-sketch",
+    );
     assert_eq!(profiles.len(), 1);
     assert_eq!(profiles[0].1.id, "native-profile-sketch");
 
@@ -235,9 +249,12 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
     distant_lane.native_payload[hole_trailer + 8..hole_trailer + 12]
         .copy_from_slice(&20u32.to_le_bytes());
     assert_eq!(
-        serialized_hole_profiles(&preceding, &[distant_lane], &|candidate| {
-            candidate.id == "native-profile-sketch"
-        })
+        serialized_hole_profiles(
+            &preceding,
+            &[distant_lane],
+            &StreamVotes::default(),
+            &|candidate| { candidate.id == "native-profile-sketch" }
+        )
         .len(),
         1
     );
@@ -250,18 +267,24 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
     following_lane.native_payload[hole_trailer + 8..hole_trailer + 12]
         .copy_from_slice(&13u32.to_le_bytes());
     assert_eq!(
-        serialized_hole_profiles(&preceding, &[following_lane.clone()], &|candidate| {
-            candidate.id == "native-profile-sketch"
-        })
+        serialized_hole_profiles(
+            &preceding,
+            &[following_lane.clone()],
+            &StreamVotes::default(),
+            &|candidate| { candidate.id == "native-profile-sketch" }
+        )
         .len(),
         1
     );
     preceding.features[2].source_id = FeatureSource::from_value(16);
     following_lane.names[2].object_id = ObjectId::from_value(16);
     assert_eq!(
-        serialized_hole_profiles(&preceding, &[following_lane.clone()], &|candidate| {
-            candidate.id == "native-profile-sketch"
-        })
+        serialized_hole_profiles(
+            &preceding,
+            &[following_lane.clone()],
+            &StreamVotes::default(),
+            &|candidate| { candidate.id == "native-profile-sketch" }
+        )
         .len(),
         1
     );
@@ -271,12 +294,13 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
         .copy_from_slice(&14u32.to_le_bytes());
     preceding.features[2].source_id = FeatureSource::from_value(17);
     following_lane.names[2].object_id = ObjectId::from_value(17);
-    assert!(
-        serialized_hole_profiles(&preceding, &[following_lane], &|candidate| {
-            candidate.id == "native-profile-sketch"
-        })
-        .is_empty()
-    );
+    assert!(serialized_hole_profiles(
+        &preceding,
+        &[following_lane],
+        &StreamVotes::default(),
+        &|candidate| { candidate.id == "native-profile-sketch" }
+    )
+    .is_empty());
 
     preceding.features[0].source_id = FeatureSource::from_value(11);
     preceding.features[2].source_id = FeatureSource::from_value(14);
@@ -289,6 +313,7 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
         serialized_hole_profiles(
             &preceding,
             &[following_position_lane.clone()],
+            &StreamVotes::default(),
             &|candidate| { candidate.id == "native-profile-sketch" }
         )
         .len(),
@@ -296,12 +321,13 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
     );
     preceding.features[2].source_id = FeatureSource::from_value(15);
     following_position_lane.names[2].object_id = ObjectId::from_value(15);
-    assert!(
-        serialized_hole_profiles(&preceding, &[following_position_lane], &|candidate| {
-            candidate.id == "native-profile-sketch"
-        })
-        .is_empty()
-    );
+    assert!(serialized_hole_profiles(
+        &preceding,
+        &[following_position_lane],
+        &StreamVotes::default(),
+        &|candidate| { candidate.id == "native-profile-sketch" }
+    )
+    .is_empty());
 
     let mut threaded = history.clone();
     threaded.features[0].source_id = FeatureSource::from_value(14);
@@ -333,55 +359,66 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
         object_id: ObjectId::from_value(15),
     });
     assert_eq!(
-        serialized_hole_profiles(&threaded, &[thread_lane.clone()], &|candidate| {
-            candidate.id == "native-profile-sketch"
-        })
+        serialized_hole_profiles(
+            &threaded,
+            &[thread_lane.clone()],
+            &StreamVotes::default(),
+            &|candidate| { candidate.id == "native-profile-sketch" }
+        )
         .len(),
         1
     );
     threaded.features[3].kind = "Extrusion".into();
     threaded.features[3].xml_tag = "Extrusion".into();
     threaded.features[3].input_class = Some("moExtrusion_c".into());
-    assert!(
-        serialized_hole_profiles(&threaded, &[thread_lane.clone()], &|candidate| {
-            candidate.id == "native-profile-sketch"
-        })
-        .is_empty()
-    );
+    assert!(serialized_hole_profiles(
+        &threaded,
+        &[thread_lane.clone()],
+        &StreamVotes::default(),
+        &|candidate| { candidate.id == "native-profile-sketch" }
+    )
+    .is_empty());
     threaded.features[3].kind = "CosmeticThread".into();
     threaded.features[3].xml_tag = "CosmeticThread".into();
     threaded.features[3].input_class = Some("moCosmeticThread_c".into());
     threaded.features[3].source_id = FeatureSource::from_value(21);
     thread_lane.names[3].object_id = ObjectId::from_value(21);
-    assert!(
-        serialized_hole_profiles(&threaded, &[thread_lane], &|candidate| {
-            candidate.id == "native-profile-sketch"
-        })
-        .is_empty()
-    );
+    assert!(serialized_hole_profiles(
+        &threaded,
+        &[thread_lane],
+        &StreamVotes::default(),
+        &|candidate| { candidate.id == "native-profile-sketch" }
+    )
+    .is_empty());
 
     let mut competing = bounded.clone();
     let mut second_hole = competing.features[0].clone();
     second_hole.id = "other-hole".into();
     competing.features.push(second_hole);
-    assert!(
-        serialized_hole_profiles(&competing, &[bounded_lane.clone()], &|candidate| {
-            candidate.id == "native-profile-sketch"
-        })
-        .is_empty()
-    );
+    assert!(serialized_hole_profiles(
+        &competing,
+        &[bounded_lane.clone()],
+        &StreamVotes::default(),
+        &|candidate| { candidate.id == "native-profile-sketch" }
+    )
+    .is_empty());
     competing.features.last_mut().unwrap().properties.insert(
         cadmpeg_core::nonblank_literal!("DissectableChildren"),
         "8".into(),
     );
-    assert!(
-        serialized_hole_profiles(&competing, &[bounded_lane], &|candidate| {
-            candidate.id == "native-profile-sketch"
-        })
-        .is_empty()
-    );
+    assert!(serialized_hole_profiles(
+        &competing,
+        &[bounded_lane],
+        &StreamVotes::default(),
+        &|candidate| { candidate.id == "native-profile-sketch" }
+    )
+    .is_empty());
 
-    enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[lane.clone()]);
+    enrich_history_hole_constructions(
+        std::slice::from_mut(&mut history),
+        &[lane.clone()],
+        &StreamVotes::default(),
+    );
     assert_eq!(
         history.features[0]
             .properties
@@ -435,12 +472,17 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
     assert!(serialized_hole_profiles(
         &conflicting_history,
         &[first_lane, second_lane],
+        &StreamVotes::default(),
         &|candidate| {
             candidate.id == "native-profile-sketch" || candidate.id == "alternate-profile-sketch"
         }
     )
     .is_empty());
-    enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[lane, alternate_lane]);
+    enrich_history_hole_constructions(
+        std::slice::from_mut(&mut history),
+        &[lane, alternate_lane],
+        &StreamVotes::default(),
+    );
     assert!(!history.features[0]
         .properties
         .contains_key("DissectableChildren"));
@@ -493,10 +535,15 @@ fn a_profile_next_after_a_hole_yields_to_an_interval_claim() {
     }
     let owners = |history: &crate::records::FeatureHistory| {
         let is_profile = |sketch: &crate::records::Feature| sketch.id == "profile";
-        serialized_hole_profiles(history, std::slice::from_ref(&lane), &is_profile)
-            .into_iter()
-            .map(|(hole, _)| hole.id.clone())
-            .collect::<Vec<_>>()
+        serialized_hole_profiles(
+            history,
+            std::slice::from_ref(&lane),
+            &StreamVotes::default(),
+            &is_profile,
+        )
+        .into_iter()
+        .map(|(hole, _)| hole.id.clone())
+        .collect::<Vec<_>>()
     };
     assert_eq!(owners(&history), ["native-hole"]);
 
@@ -557,6 +604,7 @@ fn hole_position_sketch_binds_by_serialized_position_after_construction_order() 
     enrich_history_hole_constructions(
         std::slice::from_mut(&mut history),
         &[lane_with_position_reference(12)],
+        &StreamVotes::default(),
     );
 
     assert_eq!(

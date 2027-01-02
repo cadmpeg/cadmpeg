@@ -774,6 +774,9 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
             crate::resolved_features::holes::serialized_hole_profiles(
                 history,
                 context.read.lanes,
+                &crate::resolved_features::stream_votes::StreamVotes::new(
+                    context.read.objects.active_slot,
+                ),
                 &|profile| {
                     matches!(
                         hole::hole_profile(context, profile),

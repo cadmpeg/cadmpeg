@@ -46,6 +46,8 @@ pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) face_moves: BTreeMap<String, UnitVector3>,
     pub(in crate::design_v11) hole_positions: HashMap<String, &'a Feature>,
     pub(in crate::design_v11) hole_profiles: HashMap<String, &'a Feature>,
+    /// The slot of the active configuration, for the votes of later readings.
+    pub(in crate::design_v11) active_slot: Option<usize>,
     pub(in crate::design_v11) plane_frames: HashMap<String, HashMap<u32, SketchPlaneFrame>>,
     pub(in crate::design_v11) helix_fits: HashMap<String, crate::resolved_features::helix::Fit>,
     pub(in crate::design_v11) patterns: HashMap<String, PatternOperands<'a>>,
@@ -89,7 +91,7 @@ impl<'a> Objects<'a> {
         let mut hole_positions = HashMap::new();
         let mut hole_profiles = HashMap::new();
         for history in histories {
-            for (hole, profile) in holes::hole_profiles(history, lanes) {
+            for (hole, profile) in holes::hole_profiles(history, lanes, votes) {
                 hole_profiles.insert(history.features[hole].id.clone(), profile);
             }
         }
@@ -147,7 +149,7 @@ impl<'a> Objects<'a> {
                 held.insert(record.id.clone());
             }
             if classify(record) == Some(FeatureClass::Hole) {
-                let position = positions.of(record);
+                let position = positions.of(record, votes);
                 hole_positions.extend(position.map(|position| (record.id.clone(), position)));
             }
             if classify(record) == Some(FeatureClass::Loft) {
@@ -210,6 +212,7 @@ impl<'a> Objects<'a> {
         let mut revolutions = revolution_inputs(histories, lanes, part_version);
         revolutions.add_walked_axes(histories, lanes, witnessed.exact_profiles);
         Ok(Self {
+            active_slot: votes.active(),
             hole_bodies,
             hole_makers,
             hole_targets,
@@ -219,6 +222,8 @@ impl<'a> Objects<'a> {
             face_moves: move_face_directions(histories, lanes, part_version, votes),
             hole_positions,
             hole_profiles,
+            // One part has one active slot.
+            active_slot: _,
             plane_frames,
             helix_fits: crate::resolved_features::helix::fitted(ctx, histories, lanes)?,
             patterns: pattern_operands(nodes, histories, lanes, part_version, votes)?,
@@ -323,6 +328,8 @@ impl<'a> Objects<'a> {
             face_moves,
             hole_positions,
             hole_profiles,
+            // One part has one active slot.
+            active_slot: _,
             plane_frames,
             helix_fits,
             patterns,
@@ -430,6 +437,7 @@ mod tests {
             face_moves: BTreeMap::default(),
             hole_positions: HashMap::default(),
             hole_profiles: HashMap::default(),
+            active_slot: None,
             plane_frames: HashMap::default(),
             helix_fits: HashMap::default(),
             patterns: HashMap::default(),

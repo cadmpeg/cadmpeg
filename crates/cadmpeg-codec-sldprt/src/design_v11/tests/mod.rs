@@ -1949,3 +1949,91 @@ fn the_stream_of_the_active_configuration_states_the_boolean_operation() {
     assert!(objects.form_11_cuts.contains("cut"));
     assert!(objects.joined_sweeps.contains("sweep"));
 }
+
+#[test]
+fn the_stream_of_the_active_configuration_states_the_hole_sketch_and_bodies() {
+    use crate::records::{FeatureHistory, FeatureInputLane, FeatureInputName, ObjectId};
+
+    // The two streams state another position sketch and another body of one
+    // hole. The second stream is that of the active configuration.
+    let lane = |slot: u32, position: u32| {
+        let mut payload = vec![0; 200];
+        // The trailer of the name "Hole", and the reference to the position
+        // sketch in the body behind it.
+        payload[14..22].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0x40]);
+        payload[22..26].copy_from_slice(&7_u32.to_le_bytes());
+        payload[62..64].copy_from_slice(&[0x00, 0xc0]);
+        payload[64..68].copy_from_slice(&position.to_le_bytes());
+        FeatureInputLane {
+            id: format!("lane-{slot}"),
+            configuration: Some(slot.to_string()),
+            native_payload: payload.into(),
+            classes: Vec::new(),
+            names: vec![FeatureInputName {
+                id: format!("name-{slot}"),
+                parent: format!("lane-{slot}"),
+                ordinal: 0,
+                offset: 0,
+                value: "Hole".into(),
+                object_id: ObjectId::from_value(7),
+            }],
+            scalars: Vec::new(),
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: Vec::new(),
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        }
+    };
+    let record = |id: &str, name: &str, kind: &str, class: &str, source: u32| {
+        let mut record = crate::test_support::records::history_feature(id, name, kind, Some(class));
+        record.source_id = crate::records::FeatureSource::from_value(source);
+        record
+    };
+    let histories = [FeatureHistory {
+        features: vec![
+            record("hole", "Hole", "HoleWzd", "moHoleFeature_c", 7),
+            record("sketch-12", "First", "Sketch", "moProfileFeature_c", 12),
+            record("sketch-13", "Second", "Sketch", "moProfileFeature_c", 13),
+        ],
+        id: "history".into(),
+        part_name: None,
+        properties: std::collections::BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+    }];
+    let lanes = [lane(0, 12), lane(1, 13)];
+    let patterns = WalkedPatterns::default();
+    let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+    for (lane, body) in [("lane-0", 3), ("lane-1", 4)] {
+        let walk = crate::carchive::Walk {
+            hole_scopes: vec![(7, vec![body])],
+            ..Default::default()
+        };
+        exact.walks.insert(lane.to_owned(), walk);
+    }
+
+    let ctx = service_decode_context();
+    let objects = super::read::objects::Objects::read(
+        &ctx,
+        &[],
+        &histories,
+        &lanes,
+        (None, None, None),
+        super::Witnessed {
+            patterns: &patterns,
+            exact_profiles: &exact,
+        },
+        &mut crate::resolved_features::stream_votes::StreamVotes::new(Some(1)),
+    )
+    .unwrap();
+
+    assert_eq!(
+        objects.hole_positions.get("hole").map(|sketch| &*sketch.id),
+        Some("sketch-13")
+    );
+    assert_eq!(objects.hole_bodies.get("hole"), Some(&vec![4]));
+}
