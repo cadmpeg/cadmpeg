@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The tools of a `Combine` whose body selections store the Design entities of
-//! their bodies
+//! their bodies, and the components of the tools of a `Combine`
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -30,7 +30,18 @@ pub(super) const IDENTITY_TYPE_GUID: &str = "90055C05-546C-4EE7-B3C9-3DD922AD0C9
 const INDEXED_HEADER_LEN: usize = 11;
 const ZERO_RUN: [u8; 10] = [0; 10];
 
-/// Read the tools of each `Combine` that no body recipe operand holds.
+/// The selections of a `Combine`, each with its operation record.
+pub(crate) fn operations(scope: &DesignParameterScope) -> impl Iterator<Item = (u32, u32)> + '_ {
+    let references = scope.reference_members();
+    references
+        .values()
+        .copied()
+        .step_by(2)
+        .zip(references.values().copied().skip(1).step_by(2))
+}
+
+/// Read the tools of each `Combine` that no body recipe operand holds, and the
+/// components of the other tools where their context is not that of the target.
 pub(crate) fn bind(
     scan: &ContainerScan<'_>,
     scopes: &mut [DesignParameterScope],
@@ -50,21 +61,32 @@ pub(crate) fn bind(
                 .iter()
                 .filter_map(|operand| {
                     let stream = native_stream(&operand.id)?;
-                    Some((stream, operand.scope_record_index, operand.record_index()))
+                    let key = (stream, operand.scope_record_index, operand.record_index());
+                    Some((key, operand.context_id.as_str()))
                 })
-                .collect::<HashSet<_>>()
+                .collect::<HashMap<_, _>>()
         });
-        let tools = combine
-            .tools
-            .iter()
-            .filter(|tool| {
-                tool.external_identity.is_none()
-                    && tool.legacy_external_identity.is_none()
-                    && !recipes.contains(&(stream.as_str(), scope.record_index, tool.record_index))
-            })
-            .map(|tool| tool.record_index)
-            .collect::<HashSet<_>>();
-        if tools.is_empty() {
+        let context = |record: u32| {
+            recipes
+                .get(&(stream.as_str(), scope.record_index, record))
+                .copied()
+        };
+        let target = context(combine.target_record_index);
+        let (mut tools, mut elsewhere) = (HashSet::new(), HashSet::new());
+        for tool in combine.tools.iter().filter(|tool| {
+            tool.external_identity.is_none() && tool.legacy_external_identity.is_none()
+        }) {
+            match context(tool.record_index) {
+                None => {
+                    tools.insert(tool.record_index);
+                }
+                Some(held) if !target.is_some_and(|target| target.eq_ignore_ascii_case(held)) => {
+                    elsewhere.insert(tool.record_index);
+                }
+                Some(_) => {}
+            }
+        }
+        if tools.is_empty() && elsewhere.is_empty() {
             continue;
         }
         let reader = match readers.entry(stream) {
@@ -77,17 +99,21 @@ pub(crate) fn bind(
         let Some(reader) = reader else {
             continue;
         };
-        let references = scope.reference_members();
-        let entities = references
-            .values()
-            .step_by(2)
-            .zip(references.values().skip(1).step_by(2))
-            .filter(|(_, selection)| tools.contains(*selection))
+        let entities = operations(scope)
+            .filter(|(_, selection)| tools.contains(selection))
             .filter_map(|(operation, selection)| {
-                reader.combine_tool(scope.record_index, *operation, *selection)
+                reader.combine_tool(scope.record_index, operation, selection)
             })
             .collect();
+        let places = operations(scope)
+            .filter(|(_, selection)| elsewhere.contains(selection))
+            .filter_map(|(operation, selection)| {
+                reader.tool_places(scope.record_index, operation, selection)
+            })
+            .filter(|located| located.places.own.keys != located.places.source.keys)
+            .collect();
         scope.combine_tool_entities = entities;
+        scope.combine_tool_places = places;
     }
     Ok(())
 }
@@ -142,7 +168,7 @@ impl Reader<'_> {
         Some((u32::try_from(entity).ok()?, context))
     }
 
-    fn tool_places(
+    pub(super) fn tool_places(
         &self,
         scope: u32,
         operation: u32,

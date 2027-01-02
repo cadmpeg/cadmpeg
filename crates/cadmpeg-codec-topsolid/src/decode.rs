@@ -3,6 +3,8 @@
 //! inspection and L0 CADIR v11 decode.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,7 +16,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::GivenUpPart;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{CadIr, ContainerKind, ContainerSummary, SourceFidelity, SourceMeta};
 
 use crate::container::{
@@ -38,7 +40,12 @@ pub(crate) fn summary(
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
     let mut opened = container::open(ctx, root)?;
-    let analysis = analyze_container(ctx, &opened.source, &mut opened.losses)?;
+    let analysis = analyze_container(
+        ctx,
+        &opened.source,
+        &mut opened.losses,
+        &mut opened.given_up,
+    )?;
     let dialect = container::resolve_dialect(&opened.source, analysis.flags);
     let container_kind = container_kind_for(&opened.source);
     let entries = build_container_entries(&opened.source, &analysis.parasolid.payloads);
@@ -60,7 +67,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     let analysis = if ctx.container_only() {
         lightweight_analysis(&opened.source)
     } else {
-        analyze_container(ctx, &opened.source, &mut opened.losses)?
+        analyze_container(
+            ctx,
+            &opened.source,
+            &mut opened.losses,
+            &mut opened.given_up,
+        )?
     };
 
     let dialect = container::resolve_dialect(&opened.source, analysis.flags);
@@ -167,13 +179,14 @@ fn analyze_container(
     ctx: &DecodeContext<'_>,
     source: &OpenedSource<'_>,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<ContainerAnalysis, CodecError> {
     let budget = WorkBudget::new(MAX_PARASOLID_WORK);
     let mut analysis = ContainerAnalysis::default();
 
     match source {
         OpenedSource::V7Zip { snapshot, .. } => {
-            analyze_v7_zip(ctx, snapshot, &budget, &mut analysis, losses)?;
+            analyze_v7_zip(ctx, snapshot, &budget, &mut analysis, losses, given_up)?;
         }
         OpenedSource::BinaryStream { header, root } => {
             analyze_binary_stream(header, *root, &budget, &mut analysis);
@@ -214,6 +227,7 @@ fn analyze_v7_zip(
     budget: &WorkBudget,
     analysis: &mut ContainerAnalysis,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<(), CodecError> {
     let mut inspected = 0usize;
 
@@ -261,19 +275,26 @@ fn analyze_v7_zip(
             continue;
         };
         inspected = next_inspected;
-        let view = match snapshot.open(ctx, &entry.name) {
+        let view = match ctx.run_part(|| snapshot.open(ctx, &entry.name))? {
             Ok(view) => view,
-            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
             Err(error) => {
                 let code = if is_xml && entry.name.to_ascii_lowercase().contains("manifest") {
                     TopSolidLossCode::ManifestUnreadable
                 } else {
                     TopSolidLossCode::MetadataUnreadable
                 };
-                losses.push(code.note(format!(
-                    "ZIP member `{}` could not be expanded: {error}",
-                    entry.name
-                )));
+                let part = Part::at(
+                    "topsolid",
+                    "zip-member",
+                    0,
+                    &[],
+                    [cadmpeg_core::decode::ArenaClass::Model],
+                )
+                .named(&entry.name)
+                .digest_only();
+                let note = format!("ZIP member `{}` could not be expanded: {error}", entry.name);
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                losses.push(code.note(note));
                 continue;
             }
         };
@@ -284,12 +305,14 @@ fn analyze_v7_zip(
         }
 
         if is_xml {
-            match metadata::parse_xml_document(
-                budget,
-                bytes,
-                &mut analysis.metadata,
-                &mut analysis.flags,
-            ) {
+            match ctx.run_part(|| {
+                metadata::parse_xml_document(
+                    budget,
+                    bytes,
+                    &mut analysis.metadata,
+                    &mut analysis.flags,
+                )
+            })? {
                 Ok(xml_capped) => {
                     if let Some(next_xml) = analysis.xml_members_parsed.checked_add(1) {
                         analysis.xml_members_parsed = next_xml;
@@ -297,9 +320,6 @@ fn analyze_v7_zip(
                     if xml_capped {
                         analysis.scan_capped = true;
                     }
-                }
-                Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-                    return Err(error);
                 }
                 Err(error) => {
                     let code = if entry.name.to_ascii_lowercase().contains("manifest") {
@@ -337,7 +357,7 @@ fn analyze_binary_stream(
     seed_stream_header_metadata(header, &mut analysis.metadata);
     let full = root.window();
     let body_start = header.body_offset.min(full.len());
-    let body = &full[body_start..];
+    let body = full.get(body_start..).unwrap_or(&[]);
     analysis.body_bytes = body.len();
     analysis.member_count = 1;
 
@@ -468,7 +488,7 @@ fn build_container_entries(
             entries
         }
         OpenedSource::V6Cfb { streams, .. } => {
-            let mut entries = Vec::with_capacity(streams.len());
+            let mut entries = Vec::new();
             for stream in streams {
                 let mut entry = ContainerEntry {
                     name: stream.path.clone(),

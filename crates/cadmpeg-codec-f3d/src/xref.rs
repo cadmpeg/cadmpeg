@@ -2250,10 +2250,7 @@ fn repeated_target_occurrence_placement_details(
             if !tag.as_bytes().iter().all(u8::is_ascii_digit) {
                 return Ok(None);
             }
-            if body
-                .get(pathless::EMPTY_NAME..pathless::CONTROL)
-                .is_none_or(|bytes| bytes.iter().any(|byte| *byte != 0))
-            {
+            if !cadmpeg_f3d_native::bytes::zeros_in(body, pathless::EMPTY_NAME..pathless::CONTROL) {
                 return Ok(None);
             }
             (Vec::new(), None, pathless::CONTROL)

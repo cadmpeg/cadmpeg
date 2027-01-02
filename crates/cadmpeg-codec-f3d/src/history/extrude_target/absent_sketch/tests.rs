@@ -45,9 +45,16 @@ const UNBOUNDED: i64 = 900;
 /// The axis of a face that is tipped by an eighth turn about the x axis.
 const TIPPED: usize = 3;
 
+/// The axis of a face that leans by more than the angular tolerance and stays
+/// level within the linear tolerance.
+const LEANING: usize = 4;
+
 fn unit(axis: usize) -> Vector3 {
     if axis == TIPPED {
         return Vector3::new(0.0, -FRAC_1_SQRT_2, FRAC_1_SQRT_2);
+    }
+    if axis == LEANING {
+        return Vector3::new(0.0, -2.0e-7, 1.0).unit().unwrap();
     }
     let mut parts = [0.0; 3];
     parts[axis] = 1.0;
@@ -218,7 +225,7 @@ fn rings(sizes: &[u64]) -> Vec<DesignProfileRegionGroup> {
         .collect();
     vec![DesignProfileRegionGroup {
         region,
-        further: Vec::new(),
+        ..DesignProfileRegionGroup::default()
     }]
 }
 
@@ -582,9 +589,154 @@ fn notched() -> Vec<Face> {
 }
 
 #[test]
-fn a_floor_that_is_open_at_a_side_shows_no_profile() {
+fn an_open_floor_shows_the_profile_of_an_absent_sketch() {
     let before = block(10, [0, 9], [0, 9], [0, 9]);
-    assert!(one(Case::new(Cut, -4.0, &[4]), &before, &notched()).is_none());
+    let read = one(Case::new(Cut, -4.0, &[4]), &before, &notched()).unwrap();
+    assert_eq!(
+        corners(&read),
+        (9.0, vec![vec![rectangle([2.0, 5.0], [0.0, 3.0])]])
+    );
+    assert!(matches!(read.source, Source::Floors { is_turned: false }));
+    assert!(one(Case::new(Cut, -4.0, &[4, 4]), &before, &notched()).is_none());
+}
+
+/// A hole of the floor at a post of the body is a hole of the profile. The post
+/// stands on the top of the block before the Cut, and on the floor after it.
+#[test]
+fn a_floor_around_a_post_of_the_body_has_a_hole() {
+    let post = ([3, 4], [1, 2]);
+    let mut before = block(10, [0, 9], [0, 9], [0, 9]);
+    before[5].3.push(flat(post.0, post.1, 9));
+    before.extend(walls(60, post.0, post.1, [9, 12], true));
+    before.push((64, 2, true, vec![flat(post.0, post.1, 12)]));
+    let mut after = notched();
+    after.last_mut().unwrap().3.push(flat(post.0, post.1, 5));
+    after.extend(walls(60, post.0, post.1, [5, 12], true));
+    after.push((64, 2, true, vec![flat(post.0, post.1, 12)]));
+    let read = one(Case::new(Cut, -4.0, &[7, 4]), &before, &after).unwrap();
+    let loops = vec![
+        rectangle([2.0, 5.0], [0.0, 3.0]),
+        rectangle([3.0, 4.0], [1.0, 2.0]),
+    ];
+    assert_eq!(corners(&read), (9.0, vec![loops]));
+    assert!(one(Case::new(Cut, -4.0, &[7]), &before, &after).is_none());
+}
+
+/// The block with a pocket whose floor lies at `height` in the slot `floor`.
+fn floored(floor: i64, height: i32) -> Vec<Face> {
+    let mut faces = pocketed(height);
+    faces.last_mut().unwrap().0 = floor;
+    faces
+}
+
+#[test]
+fn a_face_that_a_step_moves_as_a_whole_shows_the_profile() {
+    let (low, high) = (floored(50, 5), floored(51, 7));
+    let region = || vec![vec![rectangle([2.0, 5.0], [2.0, 5.0])]];
+    for (operation, length, is_turned, before, after, plane) in [
+        (Join, 2.0, false, &low, &high, 5.0),
+        (Join, -2.0, true, &low, &high, 7.0),
+        (Cut, 2.0, true, &high, &low, 5.0),
+    ] {
+        let case = |operation, length, loops: &[u64]| Case {
+            is_turned,
+            ..Case::new(operation, length, loops)
+        };
+        let read = one(case(operation, length, &[4]), before, after).unwrap();
+        assert_eq!(corners(&read), (plane, region()), "{operation:?} {length}");
+        let Source::Moved {
+            is_turned: held,
+            to_target: false,
+        } = read.source
+        else {
+            panic!("a moved face: {operation:?} {length}")
+        };
+        assert_eq!(held, is_turned);
+        assert_eq!(
+            read.loss().code,
+            F3dLossCode::FeatureExtrudeProfileCapAssumed.kind()
+        );
+        for refused in [
+            case(operation, length * 2.0, &[4]),
+            case(operation, length, &[4, 4]),
+            case(NewBody, length, &[4]),
+        ] {
+            assert!(one(refused, before, after).is_none());
+        }
+        assert!(one(case(operation, length, &[4]), after, before)
+            .is_none_or(|read| !matches!(read.source, Source::Moved { .. })));
+    }
+}
+
+#[test]
+fn an_extrude_to_a_target_starts_at_the_face_that_it_moves() {
+    let (low, high) = (floored(50, 5), floored(51, 7));
+    let target = || TravelEnd::Faces {
+        group: "target".to_owned(),
+        offset: None,
+    };
+    for (operation, reversed, before, after, plane) in [
+        (Join, false, &low, &high, 5.0),
+        (Cut, true, &high, &low, 7.0),
+    ] {
+        let case = |reversed, start| Case {
+            operation,
+            start,
+            ..Case::through(target(), reversed, &[4])
+        };
+        let read = one(case(reversed, TravelStart::ProfilePlane), before, after).unwrap();
+        assert!((read.profile.origin.z - plane).abs() < 1e-9);
+        assert!(matches!(
+            read.source,
+            Source::Moved {
+                to_target: true,
+                ..
+            }
+        ));
+        let read = one(case(reversed, TravelStart::Offset(1.0)), before, after).unwrap();
+        assert!((read.profile.origin.z - (plane - 1.0)).abs() < 1e-9);
+        assert!(one(case(!reversed, TravelStart::ProfilePlane), before, after).is_none());
+    }
+}
+
+/// A target can lean by less than the linear tolerance over the face.
+#[test]
+fn a_moved_face_can_end_at_a_target_that_leans_a_little() {
+    let low = floored(50, 5);
+    let target = TravelEnd::Faces {
+        group: "target".to_owned(),
+        offset: None,
+    };
+    for (axis, is_read) in [(2, true), (LEANING, true), (TIPPED, false)] {
+        let mut high = floored(51, 7);
+        high.last_mut().unwrap().1 = axis;
+        let case = Case {
+            operation: Join,
+            ..Case::through(target.clone(), false, &[4])
+        };
+        let read = one(case, &low, &high);
+        assert_eq!(read.is_some(), is_read, "{axis}");
+        if let Some(read) = read {
+            let region = rectangle([2.0, 5.0], [2.0, 5.0]);
+            assert_eq!(corners(&read), (5.0, vec![vec![region]]));
+        }
+    }
+}
+
+/// Another change of the step, or another outline, is no moved face.
+#[test]
+fn a_face_with_another_outline_or_another_change_shows_no_profile() {
+    let join = || Case::new(Join, 2.0, &[4]);
+    let low = floored(50, 5);
+    assert!(one(join(), &low, &floored(51, 7)).is_some());
+
+    let mut narrow = floored(51, 7);
+    narrow.last_mut().unwrap().3 = vec![flat([2, 4], [2, 5], 7)];
+    assert!(one(join(), &low, &narrow).is_none());
+
+    let mut more = floored(51, 7);
+    more.extend(block(70, [20, 22], [0, 3], [6, 9]));
+    assert!(one(join(), &low, &more).is_none());
 }
 
 /// A Cut of one lost face.
@@ -678,8 +830,10 @@ fn the_floor_of_a_cut_gives_the_normal_of_a_turned_component() {
         let read = one(turned(cached_cut(-4.0)), &before, &after).unwrap();
         assert_eq!(corners(&read), (9.0, vec![vec![region]]));
         assert!(read.loss().message.contains("turn the component"));
-        let stored = turned(Case::new(Cut, -4.0, &[4]));
-        assert!(one(stored, &before, &after).is_none());
+        let stored = one(turned(Case::new(Cut, -4.0, &[4])), &before, &after).unwrap();
+        assert_eq!(stored.profile, read.profile);
+        assert!(matches!(stored.source, Source::Floors { is_turned: true }));
+        assert_ne!(stored.loss().message, read.loss().message);
     }
     let body = block(10, [1, 5], [2, 4], [3, 9]);
     let made = Case {
@@ -723,6 +877,130 @@ fn a_cavity_of_the_body_is_no_hole_of_the_profile() {
         (9.0, vec![vec![rectangle([1.0, 7.0], [1.0, 7.0])]])
     );
     assert!(one(Case::new(Cut, -3.0, &[4, 4]), &before, &after).is_none());
+}
+
+/// A block with a square hole through it that is wider above the height `level`.
+fn stepped(level: i32) -> Vec<Face> {
+    let mut faces = block(10, [0, 9], [0, 9], [0, 9]);
+    faces[4].3.push(flat([2, 5], [2, 5], 0));
+    faces[5].3.push(flat([1, 7], [1, 7], 9));
+    faces.extend(walls(60, [2, 5], [2, 5], [0, level], false));
+    faces.extend(walls(70, [1, 7], [1, 7], [level, 9], false));
+    let floor = vec![flat([1, 7], [1, 7], level), flat([2, 5], [2, 5], level)];
+    faces.push((80 + i64::from(level), 2, true, floor));
+    faces
+}
+
+#[test]
+fn a_cut_that_starts_in_the_body_shows_its_profile_at_its_start() {
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    for length in [4.0, 6.0] {
+        for case in [Case::new(Cut, length, &[4]), cached_cut(length)] {
+            let read = one(case, &before, &pocketed(5)).unwrap();
+            assert_eq!(
+                corners(&read),
+                (5.0, vec![vec![rectangle([2.0, 5.0], [2.0, 5.0])]])
+            );
+            assert!(matches!(read.source, Source::EndFaces { met: false }));
+        }
+    }
+
+    let mut bored = block(10, [0, 9], [0, 9], [0, 9]);
+    bored[4].3.push(flat([2, 5], [2, 5], 0));
+    bored[5].3.push(flat([2, 5], [2, 5], 9));
+    bored.extend(walls(60, [2, 5], [2, 5], [0, 9], false));
+    let read = one(cached_cut(8.0), &bored, &stepped(6)).unwrap();
+    assert_eq!(
+        corners(&read),
+        (6.0, vec![vec![rectangle([1.0, 7.0], [1.0, 7.0])]])
+    );
+}
+
+#[test]
+fn the_start_of_a_cut_shows_no_profile_without_every_change_of_the_step() {
+    let body = block(10, [0, 9], [0, 9], [0, 9]);
+    for case in [Case::new(Cut, 3.0, &[4]), cached_cut(3.0)] {
+        assert!(one(case, &body, &pocketed(5)).is_none());
+    }
+
+    // The second lost face lies below another body, which its Cut passes.
+    let whole = block(90, [20, 29], [0, 9], [6, 9]);
+    let mut holed = whole.clone();
+    holed[4].3.push(flat([22, 25], [2, 5], 6));
+    holed[5].3.push(flat([22, 25], [2, 5], 9));
+    holed.extend(walls(100, [22, 25], [2, 5], [6, 9], false));
+    let read = |other: &[Face]| {
+        let two = Case {
+            cached_faces: Some(2),
+            ..cached_cut(4.0)
+        };
+        let before = [body.clone(), whole.clone()].concat();
+        let after = [pocketed(5), other.to_vec()].concat();
+        one(two, &before, &after).is_some()
+    };
+    assert!(read(&whole));
+    assert!(!read(&holed));
+}
+
+/// A Join of one lost face.
+fn cached_join(length: f64) -> Case {
+    Case {
+        groups: Vec::new(),
+        cached_faces: Some(1),
+        ..Case::new(Join, length, &[])
+    }
+}
+
+#[test]
+fn a_join_to_a_wall_of_the_body_shows_the_profile_of_a_lost_face() {
+    let (before, after) = (stepped(3), stepped(6));
+    for (length, plane) in [(3.0, 3.0), (5.0, 1.0)] {
+        let read = one(cached_join(length), &before, &after).unwrap();
+        assert_eq!(
+            corners(&read),
+            (
+                plane,
+                vec![vec![
+                    rectangle([1.0, 7.0], [1.0, 7.0]),
+                    rectangle([2.0, 5.0], [2.0, 5.0]),
+                ]]
+            )
+        );
+        assert!(matches!(read.source, Source::BoundedEnd));
+        assert!(read.loss().message.contains("farther into the body"));
+    }
+    assert!(one(cached_join(2.0), &before, &after).is_none());
+    for (case, plane) in [
+        (cached_join(-3.0), 6.0),
+        (Case::new(Join, 3.0, &[4, 4]), 3.0),
+    ] {
+        let read = one(case, &before, &after).unwrap();
+        assert!((read.profile.origin.z - plane).abs() < 1e-9);
+        assert!(matches!(read.source, Source::Moved { .. }));
+    }
+    let turned = Case {
+        is_turned: true,
+        ..cached_join(3.0)
+    };
+    assert!(one(turned, &before, &after).is_none());
+}
+
+#[test]
+fn a_join_to_a_wall_needs_every_change_and_leaves_nothing_inside() {
+    let apart = block(90, [20, 22], [0, 3], [4, 5]);
+    let inside = block(90, [5, 6], [5, 6], [4, 5]);
+    let with = |mut faces: Vec<Face>, more: &[Face]| {
+        faces.extend_from_slice(more);
+        faces
+    };
+    let read = |before: &[Face], after: &[Face]| one(cached_join(5.0), before, after).is_some();
+    assert!(read(&with(stepped(3), &apart), &with(stepped(6), &apart)));
+    assert!(!read(&with(stepped(3), &apart), &stepped(6)));
+    assert!(!read(&stepped(3), &with(stepped(6), &apart)));
+    assert!(!read(
+        &with(stepped(3), &inside),
+        &with(stepped(6), &inside)
+    ));
 }
 
 /// A block with square holes from its top to its bottom.

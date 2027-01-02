@@ -278,8 +278,7 @@ impl<'a> RecordSet<'a> {
             }
             buckets
         });
-        let mut by_shard: [Vec<Vec<&'a str>>; GEOM_SHARDS] =
-            std::array::from_fn(|_| Vec::with_capacity(workers));
+        let mut by_shard: [Vec<Vec<&'a str>>; GEOM_SHARDS] = std::array::from_fn(|_| Vec::new());
         for buckets in chunks {
             for (s, bucket) in buckets.into_iter().enumerate() {
                 by_shard[s].push(bucket);
@@ -851,7 +850,8 @@ impl<'a> States<'a> {
         for &id in ids {
             pending.insert(id, 0);
         }
-        let mut out = Vec::with_capacity(ids.len());
+        let mut out = Vec::new();
+        out.try_reserve_exact(ids.len()).ok()?;
         let mut last = start_idx;
         for index in self.chains.down(start_idx) {
             last = index;
@@ -969,7 +969,8 @@ impl<'a> States<'a> {
         ids: &[&str],
     ) -> Vec<(Arena, &'a Topology, usize)> {
         let geom = &self.ir.geometry;
-        let mut out = Vec::with_capacity(ids.len());
+        let mut out = Vec::new();
+        drop(out.try_reserve_exact(ids.len()));
         for &id in ids {
             let Some(&(arena, offset)) = self.geometry.get(id) else {
                 continue;
@@ -1021,7 +1022,9 @@ impl<'a> States<'a> {
         }
         let forest = Forest::of_evaluations(evals);
         let (bottoms, children) = forest.branches();
-        let mut visited = vec![false; evals.len()];
+        let mut visited = Vec::new();
+        drop(visited.try_reserve_exact(evals.len()));
+        visited.extend((0..evals.len()).map(|_| false));
         let mut walk = (
             BTreeMap::<&'a str, &'a ProductDefinitionId>::new(),
             BTreeSet::<&'a OccurrencePath>::new(),

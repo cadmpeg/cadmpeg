@@ -291,8 +291,7 @@ fn allowance<'a>(
     types: &crate::design::decode::meta::StreamTypes<'_>,
     frame: impl Fn(u32) -> Option<View<'a>>,
 ) -> Option<Located<FiniteReal>> {
-    let (guid, version) = types.get(u64::from(target))?;
-    if !guid.eq_ignore_ascii_case(ALLOWANCE_GUID) || version != 0 {
+    if types.version_of(target, ALLOWANCE_GUID) != Some(0) {
         return None;
     }
     let mut view = frame(target)?;

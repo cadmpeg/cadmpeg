@@ -35,6 +35,20 @@ fn the_root_element_identifies_a_model() {
 }
 
 #[test]
+fn a_doctype_with_declarations_identifies_and_decodes_a_model() {
+    let with_entity =
+        b"<!DOCTYPE robot [ <!ENTITY m \"1\"> ]>\n<robot name=\"r\"><link name=\"a\"/></robot>\n";
+    let with_quoted_and_commented_delimiters =
+        b"<?xml version=\"1.0\"?>\n<!DOCTYPE robot [\n  <!ENTITY a \"] >\">\n  <!ENTITY b '] >'>\n  <!-- comment ]> -->\n  <?pi ]> ?>\n]>\n<robot name=\"r\"><link name=\"a\"/></robot>\n";
+    for sample in [&with_entity[..], &with_quoted_and_commented_delimiters[..]] {
+        assert_eq!(confidence(&UrdfCodec, sample), Confidence::High);
+        let decoded = decode(sample).unwrap();
+        assert_eq!(attribute(&decoded, "urdf.name"), Some("r"));
+        assert_eq!(attribute(&decoded, "urdf.link_elements"), Some("1"));
+    }
+}
+
+#[test]
 fn a_decode_states_the_name_and_the_element_counts() {
     let decoded = decode(MODEL).unwrap();
     for (key, value) in [
@@ -77,4 +91,31 @@ fn a_model_names_the_mesh_files_that_the_plan_writes() {
     let decoded = decode(model).unwrap();
     assert_eq!(attribute(&decoded, "urdf.link_elements"), Some("1"));
     assert_eq!(attribute(&decoded, "urdf.visual_elements"), Some("2"));
+}
+
+#[test]
+fn truncations_and_session_limits_never_panic() {
+    use cadmpeg_core::decode::LimitScope;
+
+    for cut in [
+        0_usize,
+        1,
+        8,
+        32,
+        MODEL.len() / 2,
+        MODEL.len().saturating_sub(1),
+    ] {
+        let slice = MODEL.get(..cut).unwrap_or(MODEL);
+        drop(decode(slice));
+    }
+
+    let mut strict = DecodeOptions::default();
+    strict.policy.limits.max_input_bytes = 0;
+    let err = UrdfCodec
+        .decode(&mut Cursor::new(MODEL), &strict)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
 }

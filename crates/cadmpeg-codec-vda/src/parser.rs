@@ -2,6 +2,8 @@
 //! Bounded DIN 66301 `VDA-FS` 1.0 and 2.0 ASCII lexer and statement parser.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -706,7 +708,7 @@ impl<'a> Cursor<'a> {
                 self.remaining()
             ));
         }
-        let mut out = Vec::with_capacity(count);
+        let mut out = Vec::new();
         for _ in 0..count {
             out.push(self.next_f64(label)?);
         }
@@ -737,7 +739,7 @@ fn parse_pset(tokens: &[&str]) -> Result<VdaEntity, String> {
             cur.remaining()
         ));
     }
-    let mut points = Vec::with_capacity(count);
+    let mut points = Vec::new();
     for _ in 0..count {
         points.push(cur.next_point3("PSET point")?);
     }
@@ -761,7 +763,7 @@ fn parse_mdi(tokens: &[&str]) -> Result<VdaEntity, String> {
             cur.remaining()
         ));
     }
-    let mut items = Vec::with_capacity(count);
+    let mut items = Vec::new();
     for _ in 0..count {
         let pos = cur.next_point3("MDI position")?;
         let vec = cur.next_point3("MDI normal")?;
@@ -806,7 +808,7 @@ fn parse_curve(tokens: &[&str]) -> Result<VdaEntity, String> {
         .checked_add(1)
         .ok_or_else(|| "CURVE knot count overflow".to_owned())?;
     let knots = cur.next_vec_f64(knot_count, "CURVE breakpoints")?;
-    let mut segments = Vec::with_capacity(seg_count);
+    let mut segments = Vec::new();
     for _ in 0..seg_count {
         let order = cur.next_usize("CURVE segment order")?;
         if order == 0 || order > MAX_POLY_ORDER {
@@ -844,7 +846,7 @@ fn parse_surf(tokens: &[&str]) -> Result<VdaEntity, String> {
             .ok_or_else(|| "SURF v-knot count overflow".to_owned())?,
         "SURF v-breakpoints",
     )?;
-    let mut patches = Vec::with_capacity(total_patches);
+    let mut patches = Vec::new();
     for _ in 0..total_patches {
         let u_order = cur.next_usize("SURF patch u-order")?;
         let v_order = cur.next_usize("SURF patch v-order")?;
@@ -908,7 +910,7 @@ fn parse_cons(tokens: &[&str]) -> Result<VdaEntity, String> {
         .checked_add(1)
         .ok_or_else(|| "CONS knot count overflow".to_owned())?;
     let knots = cur.next_vec_f64(knot_count, "CONS breakpoints")?;
-    let mut segments = Vec::with_capacity(seg_count);
+    let mut segments = Vec::new();
     for _ in 0..seg_count {
         let order = cur.next_usize("CONS segment order")?;
         if order == 0 || order > MAX_POLY_ORDER {
@@ -941,7 +943,7 @@ fn parse_face(tokens: &[&str]) -> Result<VdaEntity, String> {
             "FACE loop count {loop_count} exceeds {MAX_FACE_LOOPS}"
         ));
     }
-    let mut loops = Vec::with_capacity(loop_count);
+    let mut loops = Vec::new();
     for _ in 0..loop_count {
         let edge_count = cur.next_usize("FACE loop curve count")?;
         if edge_count == 0 || edge_count > MAX_LOOP_CURVES {
@@ -949,7 +951,7 @@ fn parse_face(tokens: &[&str]) -> Result<VdaEntity, String> {
                 "FACE loop curve count {edge_count} outside 1..={MAX_LOOP_CURVES}"
             ));
         }
-        let mut edges = Vec::with_capacity(edge_count);
+        let mut edges = Vec::new();
         for _ in 0..edge_count {
             let cons_name = cur.next_str("FACE CONS name")?.to_owned();
             let t_start = cur.next_f64("FACE CONS start parameter")?;
@@ -1051,20 +1053,31 @@ fn parse_tmat(tokens: &[&str]) -> Result<VdaEntity, String> {
         ));
     }
     let vals = cur.next_vec_f64(tokens.len(), "TMAT matrix entries")?;
-    if vals.len() == 16 {
-        let bottom_ok = vals[12].abs() <= EPS_MATRIX_BOTTOM_ROW
-            && vals[13].abs() <= EPS_MATRIX_BOTTOM_ROW
-            && vals[14].abs() <= EPS_MATRIX_BOTTOM_ROW
-            && (vals[15] - 1.0).abs() <= EPS_MATRIX_BOTTOM_ROW;
+    let (rows, tail) = match vals.as_slice() {
+        [r00, r01, r02, r03, r10, r11, r12, r13, r20, r21, r22, r23, tail @ ..] => (
+            [
+                [*r00, *r01, *r02, *r03],
+                [*r10, *r11, *r12, *r13],
+                [*r20, *r21, *r22, *r23],
+            ],
+            tail,
+        ),
+        _ => {
+            return Err(format!(
+                "TMAT expects 12 (3x4) or 16 (4x4) reals, found {}",
+                vals.len()
+            ));
+        }
+    };
+    if let [b0, b1, b2, b3] = tail {
+        let bottom_ok = b0.abs() <= EPS_MATRIX_BOTTOM_ROW
+            && b1.abs() <= EPS_MATRIX_BOTTOM_ROW
+            && b2.abs() <= EPS_MATRIX_BOTTOM_ROW
+            && (*b3 - 1.0).abs() <= EPS_MATRIX_BOTTOM_ROW;
         if !bottom_ok {
             return Err("TMAT 4x4 matrix is projective (bottom row != [0, 0, 0, 1])".to_owned());
         }
     }
-    let rows = [
-        [vals[0], vals[1], vals[2], vals[3]],
-        [vals[4], vals[5], vals[6], vals[7]],
-        [vals[8], vals[9], vals[10], vals[11]],
-    ];
     Ok(VdaEntity::Tmat { rows })
 }
 
@@ -1104,7 +1117,7 @@ fn parse_trans(tokens: &[&str], is_copy: bool) -> Result<VdaEntity, String> {
 fn extract_header_meta(lines: &[String], meta: &mut VdaHeaderMeta, losses: &mut Vec<LossNote>) {
     let mut stripped_ctrl = false;
     for raw in lines {
-        let mut clean = String::with_capacity(raw.len());
+        let mut clean = String::new();
         for ch in raw.chars() {
             if ch.is_control() && ch != '\t' {
                 stripped_ctrl = true;

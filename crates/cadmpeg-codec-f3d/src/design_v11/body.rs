@@ -99,6 +99,9 @@ pub(super) struct Source<'a> {
     charged_links: RefCell<BTreeSet<UnboundLink>>,
     pub(super) bound_move_faces: bool,
     absent_limits: bool,
+    /// The operand groups that select Sketch geometry and store two places, and
+    /// whether the picks of each one name its component.
+    pub(super) sketch_groups: BTreeMap<u32, bool>,
 }
 
 /// The readings of a stored value whose frame is assumed.
@@ -125,6 +128,7 @@ impl<'a> Source<'a> {
             charged_links: RefCell::default(),
             bound_move_faces: false,
             absent_limits: true,
+            sketch_groups: BTreeMap::new(),
         }
     }
 
@@ -833,6 +837,7 @@ fn project_feature<'s>(
         charged_links: RefCell::default(),
         bound_move_faces: false,
         absent_limits: false,
+        sketch_groups: BTreeMap::new(),
     };
     let mut losses = Vec::new();
     let mut marks = Vec::new();
@@ -2100,15 +2105,20 @@ fn shell(
     stored: &cadmpeg_f3d_native::records::feature::direct_face::DesignShellOperation,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
-    let mm = stored.thickness.get() * MM_PER_CM;
+    let mm = stored
+        .thickness
+        .map(|thickness| thickness.get() * MM_PER_CM);
     let thickness = match stored.outside.as_ref() {
         None => Thickness::OneSide {
-            value: Some(source.owned(
-                PositiveLength::new(mm)?,
-                mm,
-                Quantity::LENGTH,
-                stored.thickness_record_index,
-            )),
+            value: match mm {
+                Some(mm) => Some(source.owned(
+                    PositiveLength::new(mm)?,
+                    mm,
+                    Quantity::LENGTH,
+                    stored.thickness_record_index,
+                )),
+                None => None,
+            },
             side: Some(if stored.outward {
                 WallSide::Outside
             } else {
@@ -2116,20 +2126,23 @@ fn shell(
             }),
         },
         Some(outside) => {
-            let outer = outside.thickness.get() * MM_PER_CM;
-            Thickness::Offsets {
-                outside: Some(source.owned(
-                    Length::new(outer)?,
-                    outer,
-                    Quantity::LENGTH,
-                    outside.thickness_record_index,
-                )),
-                inside: Some(source.owned(
+            let length = |mm: Option<f64>, record| match mm {
+                Some(mm) => Some(Some(source.owned(
                     Length::new(mm)?,
                     mm,
                     Quantity::LENGTH,
-                    stored.thickness_record_index,
-                )),
+                    record,
+                ))),
+                None => Some(None),
+            };
+            Thickness::Offsets {
+                outside: length(
+                    outside
+                        .thickness
+                        .map(|thickness| thickness.get() * MM_PER_CM),
+                    outside.thickness_record_index,
+                )?,
+                inside: length(mm, stored.thickness_record_index)?,
             }
         }
     };

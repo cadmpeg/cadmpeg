@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::prologue_fields::{flag_byte_at, nullable_reference};
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::{exact_fixed_scalar, zero_run_end};
 use crate::design::decode::text::fixed_guid_end;
@@ -251,14 +252,6 @@ impl ShellOptions {
     }
 }
 
-fn stored_bool(bytes: &[u8], at: usize) -> Option<bool> {
-    match bytes.get(at)? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    }
-}
-
 struct WallSlotFrame {
     tangent_chain: bool,
     rounded_corners: Option<bool>,
@@ -269,17 +262,8 @@ struct WallSlotFrame {
 }
 
 fn wall_slot(bytes: &[u8], at: usize, typed: bool) -> Option<(Option<(u32, usize)>, usize)> {
-    match bytes.get(at)? {
-        0 => Some((None, at.checked_add(1)?)),
-        1 => Some((
-            Some((
-                cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, typed)?,
-                at,
-            )),
-            at.checked_add(local_reference_len(typed))?,
-        )),
-        _ => None,
-    }
+    let (target, end) = nullable_reference(bytes, at, typed)?;
+    Some((target.map(|target| (target, at)), end))
 }
 
 fn auxiliary_references(bytes: &[u8], count_at: usize, typed: bool) -> Option<(Vec<u32>, usize)> {
@@ -303,10 +287,10 @@ fn wall_slot_frame(
 ) -> Option<WallSlotFrame> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let options_at = empty_prologue_end(bytes, start)?;
-    let tangent_chain = stored_bool(bytes, options_at)?;
+    let tangent_chain = flag_byte_at(bytes, options_at)?;
     let rounded_corners = match options {
         ShellOptions::TangentChain => None,
-        ShellOptions::TangentChainAndCorners => Some(stored_bool(
+        ShellOptions::TangentChainAndCorners => Some(flag_byte_at(
             bytes,
             options_at.checked_add(shell_options::ROUNDED_CORNERS)?,
         )?),
@@ -377,18 +361,19 @@ pub(super) fn exact_shell_wall_slots(
         return None;
     }
     let wall = |record: u32| {
-        let scalar = exact_fixed_scalar(bytes, records, record)?;
-        Some((
-            cadmpeg_ir::scalar::PositiveReal::new(scalar.value.get())?,
-            record,
-            scalar.value_offset,
-        ))
+        let read = exact_fixed_scalar(bytes, records, record).and_then(|scalar| {
+            Some((
+                cadmpeg_ir::scalar::PositiveReal::new(scalar.value.get())?,
+                scalar.value_offset,
+            ))
+        });
+        (read.map(|read| read.0), record, read.map(|read| read.1))
     };
     let (first_record, first_at) = walls.first().copied()?;
-    let (thickness, thickness_record_index, thickness_offset) = wall(first_record)?;
+    let (thickness, thickness_record_index, thickness_offset) = wall(first_record);
     let outside = match (frame.inside, frame.outside) {
         (Some(_), Some((record, _))) => {
-            let (thickness, thickness_record_index, thickness_offset) = wall(record)?;
+            let (thickness, thickness_record_index, thickness_offset) = wall(record);
             Some(direct_face::DesignShellOutsideWall {
                 thickness,
                 thickness_record_index,

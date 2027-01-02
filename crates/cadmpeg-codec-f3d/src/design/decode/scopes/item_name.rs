@@ -76,8 +76,7 @@ fn numbered(relation: DesignRelationKind, ordinal: Located<u32>) -> Option<Desig
 }
 
 fn has_type(types: &StreamTypes<'_>, index: u32, guid: &str, version: u32) -> Option<()> {
-    let (stored, stored_version) = types.get(u64::from(index))?;
-    (stored.eq_ignore_ascii_case(guid) && stored_version == version).then_some(())
+    (types.version_of(index, guid) == Some(version)).then_some(())
 }
 
 fn scope_bytes<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<&'a [u8]> {
@@ -92,10 +91,7 @@ fn record<'a>(
     records: &IndexedRecordOffsets,
     index: u32,
 ) -> Option<(usize, &'a [u8])> {
-    let start = *records.offsets(index).first()?;
-    let end = records
-        .next_offset(start.checked_add(1)?)
-        .unwrap_or(bytes.len());
+    let (start, end) = records.open_frame(bytes, index)?;
     Some((start, bytes.get(start..end)?))
 }
 

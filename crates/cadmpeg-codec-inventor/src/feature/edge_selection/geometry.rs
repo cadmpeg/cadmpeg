@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometry of the exact edge revisions selected by matching attributes.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::HashMap;
 
@@ -395,7 +397,7 @@ pub(super) fn selected(
         };
         let mut owners = owners.keys().copied().collect::<Vec<_>>();
         owners.sort_unstable();
-        let mut samples = Vec::with_capacity(owners.len());
+        let mut samples = Vec::new();
         let mut fitted = false;
         let mut complete = true;
         for owner in &owners {

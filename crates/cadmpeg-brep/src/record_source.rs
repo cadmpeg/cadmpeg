@@ -2,6 +2,7 @@
 //! The two forms of a shape set as sources of one sequence of values.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::fmt::Display;
 

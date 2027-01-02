@@ -4,6 +4,8 @@
 //! exporter pipeline.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -219,11 +221,23 @@ impl Population {
             }
         }
 
-        let mut records = Vec::with_capacity(exchange.records().len());
+        let mut records = Vec::new();
+        records
+            .try_reserve_exact(exchange.records().len())
+            .map_err(|_| CodecError::malformed("EXPRESS population record allocation failed"))?;
         for (&id, raw) in exchange.records() {
-            let mut partials = Vec::with_capacity(raw.partials.len());
+            let mut partials = Vec::new();
+            partials
+                .try_reserve_exact(raw.partials.len())
+                .map_err(|_| {
+                    CodecError::malformed("EXPRESS population partial allocation failed")
+                })?;
             for partial in &raw.partials {
-                let mut args = Vec::with_capacity(partial.parameters.len());
+                let mut args = Vec::new();
+                args.try_reserve_exact(partial.parameters.len())
+                    .map_err(|_| {
+                        CodecError::malformed("EXPRESS population argument allocation failed")
+                    })?;
                 for value in &partial.parameters {
                     args.push(convert_parse_value(exchange, value, ctx)?);
                 }
@@ -271,8 +285,7 @@ impl Population {
         for record in &self.records {
             write!(&mut out, "#{}=", record.id)
                 .map_err(|e| CodecError::malformed(format!("format Part 21 id: {e}")))?;
-            if record.partials.len() == 1 {
-                let partial = &record.partials[0];
+            if let [partial] = record.partials.as_slice() {
                 out.push_str(&partial.name);
                 out.push('(');
                 write_p21_args(&mut out, &partial.args)?;
@@ -347,8 +360,8 @@ impl Population {
     /// Computes a canonical table name for an entity record (alphabetically
     /// sorted partial names joined by `+` for complex entities, per ISO 10303-26).
     pub(crate) fn table_name(record: &PopulationRecord) -> String {
-        if record.partials.len() == 1 {
-            return record.partials[0].name.clone();
+        if let [partial] = record.partials.as_slice() {
+            return partial.name.clone();
         }
         let mut names: Vec<&str> = record.partials.iter().map(|p| p.name.as_str()).collect();
         names.sort_unstable();
@@ -424,7 +437,9 @@ fn convert_parse_value(
         Value::Omitted => PopulationValue::Omitted,
         Value::Derived => PopulationValue::Derived,
         Value::List(items) => {
-            let mut out = Vec::with_capacity(items.len());
+            let mut out = Vec::new();
+            out.try_reserve_exact(items.len())
+                .map_err(|_| CodecError::malformed("EXPRESS population list allocation failed"))?;
             for item in items {
                 out.push(convert_parse_value(exchange, item, ctx)?);
             }
@@ -458,8 +473,12 @@ fn write_p21_string_list(out: &mut String, items: &[String]) {
 
 fn push_hex_byte(out: &mut String, byte: u8) {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    out.push(char::from(HEX[usize::from(byte >> 4)]));
-    out.push(char::from(HEX[usize::from(byte & 0x0F)]));
+    if let Some(&hi) = HEX.get(usize::from(byte >> 4)) {
+        out.push(char::from(hi));
+    }
+    if let Some(&lo) = HEX.get(usize::from(byte & 0x0F)) {
+        out.push(char::from(lo));
+    }
 }
 
 fn push_p21_raw_bytes(out: &mut String, bytes: &[u8]) {
@@ -601,7 +620,13 @@ pub(crate) fn validate_reference_depth(
                 if let Some(last) = stack.last_mut() {
                     last.1 = next_slot;
                 }
-                let target = adj[&node][next_idx];
+                let Some(target) = adj
+                    .get(&node)
+                    .and_then(|targets| targets.get(next_idx))
+                    .copied()
+                else {
+                    continue;
+                };
                 if let Some(&child_height) = memo.get(&target) {
                     let Some(candidate) = child_height.checked_add(1) else {
                         return Err((node, max_ref_depth));

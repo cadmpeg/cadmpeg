@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::typed_reference_to;
 
 mod early_lanes;
 pub(crate) mod frame_layouts;
@@ -18,8 +19,8 @@ pub(crate) mod walls;
 use super::legacy_class_397;
 use super::legacy_class_415;
 use super::prologue_fields::{
-    all_members, flag_byte_at, member_slots_end, nullable_slots, reference_slots_end, u32_pair_at,
-    unit_normal_at, CurrentParts, Fields,
+    all_members, flag_byte_at, member_slots_end, nullable_member, nullable_slots,
+    reference_slots_end, u32_pair_at, unit_normal_at, CurrentParts, Fields,
 };
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
@@ -704,12 +705,8 @@ impl PrologueForm {
         let any_direction = self.spelling == PrologueSpelling::PlainAnyDirection;
         refusal.reach(Check::Prefix);
         let names_construction_group = |at: usize| {
-            cadmpeg_f3d_native::bytes::typed_local_reference(bytes, at).is_some_and(
-                |(record_index, guid)| {
-                    guid == "2CA5A1CD-C99B-4C9B-91AF-57989148E841"
-                        && reference_members.contains(&record_index)
-                },
-            )
+            typed_reference_to(bytes, at, "2CA5A1CD-C99B-4C9B-91AF-57989148E841")
+                .is_some_and(|record_index| reference_members.contains(&record_index))
         };
         let names_operation = |at: usize| extrude_operation_at(bytes, at).is_some();
         let two_sided = |prefix: usize| -> Option<bool> {
@@ -842,7 +839,7 @@ impl PrologueForm {
         }
         unit_normal_at(bytes, profile_normal_offset)?;
         refusal.reach(Check::Slots);
-        let (slots, mut extent_cursor) = nullable_slots(
+        let (slots, mut extent_cursor) = nullable_slots::<7>(
             bytes,
             operation_offset.checked_add(extrude_fields::LEN)?,
             typed,
@@ -1231,25 +1228,8 @@ fn measurement_word_offset(
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<usize> {
-    let mut at = side_controls::end_of_second_fields(bytes, second_side_extent_offset)?;
-    match bytes.get(at)? {
-        0 => at = at.checked_add(1)?,
-        1 => {
-            let (record_index, width) = if typed {
-                (
-                    cadmpeg_f3d_native::bytes::typed_local_reference_target(bytes, at)?,
-                    cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN,
-                )
-            } else {
-                (marked_record_reference(bytes, at)?, 11)
-            };
-            if !reference_members.contains(&record_index) {
-                return None;
-            }
-            at = at.checked_add(width)?;
-        }
-        _ => return None,
-    }
+    let second_fields_end = side_controls::end_of_second_fields(bytes, second_side_extent_offset)?;
+    let (_, at) = nullable_member(bytes, second_fields_end, typed, reference_members)?;
     if bytes.get(at) != Some(&0) {
         return None;
     }

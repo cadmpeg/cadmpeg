@@ -47,9 +47,10 @@ pub(crate) fn bind_and_orient(
     ir: &mut CadIr,
     annotations: &mut Annotations,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    families: &crate::face_family::FaceFamilies,
 ) -> Result<(), CodecError> {
     bind(ctx, ir)?;
-    let conflicted = crate::families::standard::shell_gauge::orient_shells(ctx, ir)?;
+    let conflicted = crate::families::standard::shell_gauge::orient_shells(ctx, ir, families)?;
     if conflicted > 0 {
         losses.push(
             crate::loss::CatiaLossCode::TopologyBoundaryDirectionAssumed.note_count(
@@ -439,7 +440,13 @@ mod tests {
             add_sheet(&mut ir, "low", 0.0);
             add_mesh_turned(&mut ir, 0.0, 0.0, reversed);
             crate::test_support::with_service_context(|ctx| {
-                super::bind_and_orient(ctx, &mut ir, &mut Annotations::default(), &mut Vec::new())
+                super::bind_and_orient(
+                    ctx,
+                    &mut ir,
+                    &mut Annotations::default(),
+                    &mut Vec::new(),
+                    &crate::face_family::FaceFamilies::default(),
+                )
             })
             .expect("bind and orient");
             assert_eq!(ir.geometry.faces[0].sense, expected);
@@ -449,6 +456,39 @@ mod tests {
                 .iter()
                 .all(|coedge| coedge.sense == expected));
         }
+    }
+
+    #[test]
+    fn a_selected_sheet_keeps_its_side_when_the_mesh_shows_the_back() {
+        use cadmpeg_ir::topology::Sense;
+        let mut ir = CadIr::empty();
+        add_sheet(&mut ir, "selected", 0.0);
+        add_mesh_turned(&mut ir, 0.0, 0.0, true);
+        let mut families = crate::face_family::FaceFamilies::default();
+        families
+            .selected_sheets
+            .insert(ir.geometry.faces[0].shell.clone());
+        let mut losses = Vec::new();
+        crate::test_support::with_service_context(|ctx| {
+            super::bind_and_orient(
+                ctx,
+                &mut ir,
+                &mut Annotations::default(),
+                &mut losses,
+                &families,
+            )
+        })
+        .expect("bind and orient");
+        assert_eq!(ir.geometry.faces[0].sense, Sense::Forward);
+        assert!(ir
+            .geometry
+            .coedges
+            .iter()
+            .all(|side| side.sense == Sense::Forward));
+        assert!(losses
+            .iter()
+            .any(|note| note.code
+                == crate::loss::CatiaLossCode::TopologyBoundaryDirectionAssumed.kind()));
     }
 
     #[test]
@@ -531,7 +571,13 @@ mod tests {
         ir.geometry.faces[0].sense = cadmpeg_ir::topology::Sense::Reversed;
         let mut losses = Vec::new();
         crate::test_support::with_service_context(|ctx| {
-            super::bind_and_orient(ctx, &mut ir, &mut Annotations::default(), &mut losses)
+            super::bind_and_orient(
+                ctx,
+                &mut ir,
+                &mut Annotations::default(),
+                &mut losses,
+                &crate::face_family::FaceFamilies::default(),
+            )
         })
         .expect("bind and orient");
         assert!(

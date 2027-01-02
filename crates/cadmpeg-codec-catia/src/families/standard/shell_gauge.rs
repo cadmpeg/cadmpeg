@@ -28,11 +28,13 @@ const MIN_DISPLAY_NORMAL_DOT: f64 = 0.3;
 pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
     ir: &mut CadIr,
+    families: &crate::face_family::FaceFamilies,
 ) -> Result<usize, CodecError> {
     let admission = admission.into();
     let index = Places::new(ir);
     let triangles = face_triangle_map(ir);
     let mut votes = HashMap::new();
+    let mut selected = HashSet::new();
     for face in &ir.geometry.faces {
         let Some(group) = triangles.get(&face.id) else {
             continue;
@@ -40,6 +42,9 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
         let boundary = DisplayBoundary::new(ir, &index, face, group);
         for loop_id in face.loops.stated() {
             let vote = display_loop_votes(admission, ir, &index, &boundary, loop_id)?;
+            if families.selected_sheets.contains(&face.shell) {
+                selected.insert(loop_id);
+            }
             votes.insert(loop_id.clone(), vote);
         }
     }
@@ -56,12 +61,16 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
             undisplayed.push(component);
             continue;
         }
-        let Some(along) = total.along() else {
+        let has_roster = component.iter().any(|id| selected.contains(id));
+        let Some(along) = total.along().filter(|along| *along || !has_roster) else {
             conflicted = conflicted
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("conflicted loop count overflow"))?;
             continue;
         };
+        if has_roster {
+            continue;
+        }
         if !along {
             reverse.extend(component.iter().cloned());
         }
@@ -644,7 +653,12 @@ mod tests {
     };
 
     fn orient(ir: &mut CadIr) {
-        orient_shells(EvaluationAdmission::Standard, ir).expect("orient shells");
+        orient_shells(
+            EvaluationAdmission::Standard,
+            ir,
+            &crate::face_family::FaceFamilies::default(),
+        )
+        .expect("orient shells");
     }
 
     fn reverse_faces(ir: &mut CadIr, faces: std::ops::Range<usize>) {

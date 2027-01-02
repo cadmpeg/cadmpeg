@@ -59,7 +59,7 @@ pub use effective::{
     OccurrenceState, Placement, ResolvedOccurrence, ShownInstance, Shows,
 };
 pub(crate) use effective::{Held, Holders};
-pub use entities::{ExtentIndex, GlobalRowHandle, TopologyArena};
+pub use entities::{ExtentIndex, GlobalRowHandle, StateClosure, TopologyArena};
 pub use standing::{Standing, Unsettled};
 
 /// What drives a parameter whose value cannot be set.

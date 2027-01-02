@@ -3,10 +3,12 @@
 //! operand names.
 
 use super::FaceRecipeIndex;
-use crate::history::face_recipe::own_name::{face_before_change, repeated_names};
+use crate::history::face_recipe::own_name::{
+    current_own_face, face_before_change, repeated_names, stored_own_names,
+};
 use crate::test_support::history::{
-    changed_boundary_operand, face_name_tag, face_operand_21, tetrahedron_topology,
-    unlocated_recipe_reference,
+    changed_boundary_operand, face_name_tag, face_operand_21, standard_prefix_operand,
+    tetrahedron_topology, unlocated_recipe_reference,
 };
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
@@ -155,4 +157,63 @@ fn a_simple_recipe_keeps_the_faces_that_repeat_its_whole_reference_lists() {
         BTreeSet::from([101])
     );
     assert!(repeated(&[("side", &[7]), ("cap", &[7])]).is_empty());
+}
+
+/// The nodes of the recipe bind each of the other operands, and each name gives
+/// one face of the current model.
+#[test]
+fn a_recipe_that_stands_in_the_current_model_gives_its_own_face() {
+    type Change = fn(&mut DesignFaceOperand);
+
+    assert_eq!(current_own_face(&standard_prefix_operand()), Some(100));
+    let changes: [(&str, Change); 8] = [
+        ("two faces with the own name", |operand| {
+            let own = &mut operand.recipe_references[0];
+            own.candidate_faces.push(brep_face_id(104));
+        }),
+        ("no face with the own name", |operand| {
+            operand.recipe_references[0].candidate_faces.clear();
+        }),
+        ("a lost neighbour", |operand| {
+            operand.recipe_references[2].candidate_faces.clear();
+        }),
+        ("the own face as a neighbour", |operand| {
+            operand.recipe_references[1].candidate_faces = vec![brep_face_id(100)];
+        }),
+        ("a face under another selector", |operand| {
+            operand.recipe_references[1].alternate_selector_faces = vec![brep_face_id(104)];
+        }),
+        ("a negative reference", |operand| {
+            operand.recipe_references[0].design_reference = -1;
+        }),
+        ("another prefix", |operand| {
+            operand.recipe_prefix_bytes = Vec::<u8>::new().into();
+        }),
+        ("a node too few", |operand| {
+            operand.recipe_nodes.pop();
+        }),
+    ];
+    for (name, change) in changes {
+        let mut operand = standard_prefix_operand();
+        change(&mut operand);
+        assert_eq!(current_own_face(&operand), None, "{name}");
+    }
+}
+
+#[test]
+fn the_own_names_of_a_recipe_are_those_of_its_first_operand() {
+    let mut operand = standard_prefix_operand();
+    operand.recipe_references[0].design_reference = 71;
+    operand.recipe_nodes.clear();
+    let names = stored_own_names(&operand).unwrap();
+    let [name] = names.as_slice() else {
+        panic!("one name: {names:?}")
+    };
+    assert_eq!((name.token.as_str(), name.design_reference), ("face0", 71));
+
+    operand.recipe_references[0].design_reference = -1;
+    assert_eq!(stored_own_names(&operand), None);
+    operand.recipe_references[0].design_reference = 71;
+    operand.recipe_prefix_bytes = Vec::<u8>::new().into();
+    assert_eq!(stored_own_names(&operand), None);
 }

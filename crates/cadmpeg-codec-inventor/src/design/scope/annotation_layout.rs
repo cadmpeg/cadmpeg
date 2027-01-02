@@ -8,6 +8,8 @@
 //! reporting `parameter.scope-unresolved`.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -86,7 +88,7 @@ fn is_candidate(table: &PmDcParameterTable) -> bool {
     {
         return false;
     }
-    let mut members = HashSet::with_capacity(table.members.references().len());
+    let mut members = HashSet::new();
     for reference in table.members.references() {
         let Some(ordinal) = reference.record_ordinal() else {
             return false;
@@ -95,7 +97,7 @@ fn is_candidate(table: &PmDcParameterTable) -> bool {
             return false;
         }
     }
-    let mut named = HashSet::with_capacity(table.names.len());
+    let mut named = HashSet::new();
     for entry in &table.names {
         let Some(ordinal) = entry.reference.record_ordinal() else {
             return false;

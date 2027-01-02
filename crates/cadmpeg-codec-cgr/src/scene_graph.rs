@@ -3,6 +3,8 @@
 //! `A3 FF` `BagRep`/`3DRep` scene-tree walk (`catia.md` §3.6).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
 use cadmpeg_ir::report::loss::LossNote;

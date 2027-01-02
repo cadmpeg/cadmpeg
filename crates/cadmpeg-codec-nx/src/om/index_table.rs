@@ -411,6 +411,11 @@ impl<'a> FixedObjectTable<'a> {
     pub(super) fn index_by_oid(&self, oid: u32) -> Option<usize> {
         self.by_oid.get(&oid).copied()
     }
+
+    /// Each object ID with the place of its object.
+    pub(super) fn objects_by_id(&self) -> impl Iterator<Item = (u32, usize)> + '_ {
+        self.by_oid.iter().map(|(oid, index)| (*oid, *index))
+    }
 }
 
 #[cfg(test)]
