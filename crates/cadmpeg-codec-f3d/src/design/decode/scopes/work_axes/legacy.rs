@@ -22,14 +22,6 @@ use cadmpeg_f3d_native::records::feature::work_geometry::{
 };
 use cadmpeg_ir::unknown::part::GivenUpPart;
 
-fn frame(records: &IndexedRecordOffsets, index: u32) -> Option<(usize, usize)> {
-    let mut frames = records.frames(index);
-    let (Some(frame), None) = (frames.next(), frames.next()) else {
-        return None;
-    };
-    Some(frame)
-}
-
 pub(super) fn decode(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
@@ -54,17 +46,17 @@ pub(super) fn decode(
             .map_or(ReadField::Absent, ReadField::Value)
     };
     if let Some([axis, _, first, _, second]) = scope.reference_members().values_array::<5>() {
-        if let Some((start, end)) =
-            frame(records, *axis)
-                .filter(|_| !registered(*axis))
-                .filter(|(start, end)| {
-                    end.checked_sub(*start) == Some(two_point::LEN)
-                        && start
-                            .checked_add(two_point::ZERO_RUN)
-                            .zip(start.checked_add(two_point::VALUE_COUNT))
-                            .and_then(|(from, to)| bytes.get(from..to))
-                            == Some(&[0; 10])
-                })
+        if let Some((start, end)) = records
+            .sole_frame(bytes, *axis)
+            .filter(|_| !registered(*axis))
+            .filter(|(start, end)| {
+                end.checked_sub(*start) == Some(two_point::LEN)
+                    && start
+                        .checked_add(two_point::ZERO_RUN)
+                        .zip(start.checked_add(two_point::VALUE_COUNT))
+                        .and_then(|(from, to)| bytes.get(from..to))
+                        == Some(&[0; 10])
+            })
         {
             if !scope_member_matches(source, scope, 0, *axis, start, registrations) {
                 return Ok(None);
@@ -108,7 +100,7 @@ pub(super) fn decode(
             for target in [*first, *second] {
                 let mut evidence = AxisEndpoint {
                     record_index: target,
-                    unique_frame: frame(records, target).is_some(),
+                    unique_frame: records.sole_frame(bytes, target).is_some(),
                     ..Default::default()
                 };
                 for (start, end) in records.frames(target).filter(|(start, end)| {
@@ -149,10 +141,10 @@ pub(super) fn decode(
     if registered(*carrier) {
         return Ok(None);
     }
-    let Some((start, end)) = frame(records, *carrier) else {
+    let Some((start, end)) = records.sole_frame(bytes, *carrier) else {
         return Ok(None);
     };
-    let Some((support_start, support_end)) = frame(records, *support) else {
+    let Some((support_start, support_end)) = records.sole_frame(bytes, *support) else {
         return Ok(None);
     };
     if ![

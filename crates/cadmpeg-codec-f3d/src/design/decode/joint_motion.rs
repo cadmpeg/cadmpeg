@@ -704,7 +704,7 @@ fn registered_records(
         };
         let motion =
             entries::registered_motion(bytes, start, record_end(start), version, |target| {
-                as_built.types.get(target).map(|(guid, _)| guid)
+                as_built.types.is(target, JOINT_TYPE_GUID)
             });
         match motion {
             None => ungrammatical.push(index),

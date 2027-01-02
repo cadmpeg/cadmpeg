@@ -3,9 +3,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::prologue_fields::{flag_byte_at, nullable_reference};
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::{exact_fixed_scalar, zero_run_end};
-use crate::design::decode::scopes::prologue_fields::nullable_reference;
 use crate::design::decode::text::fixed_guid_end;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -252,14 +252,6 @@ impl ShellOptions {
     }
 }
 
-fn stored_bool(bytes: &[u8], at: usize) -> Option<bool> {
-    match bytes.get(at)? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    }
-}
-
 struct WallSlotFrame {
     tangent_chain: bool,
     rounded_corners: Option<bool>,
@@ -295,10 +287,10 @@ fn wall_slot_frame(
 ) -> Option<WallSlotFrame> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let options_at = empty_prologue_end(bytes, start)?;
-    let tangent_chain = stored_bool(bytes, options_at)?;
+    let tangent_chain = flag_byte_at(bytes, options_at)?;
     let rounded_corners = match options {
         ShellOptions::TangentChain => None,
-        ShellOptions::TangentChainAndCorners => Some(stored_bool(
+        ShellOptions::TangentChainAndCorners => Some(flag_byte_at(
             bytes,
             options_at.checked_add(shell_options::ROUNDED_CORNERS)?,
         )?),

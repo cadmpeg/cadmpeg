@@ -441,26 +441,18 @@ fn combine_operation_with(
         .step_by(2)
         .zip(scope.reference_members().values().skip(1).step_by(2))
     {
-        let [operation_at, operation_end] = records.offsets(*operation_record_index) else {
-            return None;
-        };
+        let (operation_at, operation_end) = records.sole_frame(bytes, *operation_record_index)?;
         let role = combine_operation_identity_role(
-            bytes.get(*operation_at..*operation_end)?,
+            bytes.get(operation_at..operation_end)?,
             *selection_record_index,
         )?;
-        let [selection_at, selection_end] = records.offsets(*selection_record_index) else {
-            return None;
-        };
-        if !contains_consecutive_guid_pair(bytes.get(*selection_at..*selection_end)?) {
+        let (selection_at, selection_end) = records.sole_frame(bytes, *selection_record_index)?;
+        if !contains_consecutive_guid_pair(bytes.get(selection_at..selection_end)?) {
             return None;
         }
         let body_nodes = (form == DesignCombineForm::OperandLists)
             .then(|| {
-                selection_body_nodes(
-                    (bytes, records, stream_types),
-                    *selection_at,
-                    *selection_end,
-                )
+                selection_body_nodes((bytes, records, stream_types), selection_at, selection_end)
             })
             .flatten()
             .unwrap_or_default();
@@ -486,8 +478,8 @@ fn combine_operation_with(
                 let additional = first_tool.is_some();
                 let external_selector = exact_combine_external_body_identity(
                     bytes,
-                    *selection_at,
-                    *selection_end,
+                    selection_at,
+                    selection_end,
                     scope.record_index,
                     *selection_record_index,
                 );
@@ -686,11 +678,11 @@ fn operand_list_fields_hold(
         if !stream_types.is(*record_index, REMOVE_BODY_TYPE_GUID) {
             return Err("a companion is not registered as a RemoveBody scope");
         }
-        let [at, end] = records.offsets(*record_index) else {
+        let Some((at, end)) = records.sole_frame(bytes, *record_index) else {
             return Err("a companion record is not one primary and one paired header");
         };
         if bytes
-            .get(*at..*end)
+            .get(at..end)
             .is_none_or(|record| tables_after_guid(record, stored.guid, guid_tail).is_empty())
         {
             return Err(
@@ -867,21 +859,17 @@ fn companion_body_nodes(
 ) -> Option<Vec<(u32, u32)>> {
     let mut removed = Vec::new();
     for companion in companions {
-        let [at, end] = records.offsets(*companion) else {
-            return None;
-        };
-        let [table] = &tables_after_guid(bytes.get(*at..*end)?, guid, guid_tail)[..] else {
+        let (at, end) = records.sole_frame(bytes, *companion)?;
+        let [table] = &tables_after_guid(bytes.get(at..end)?, guid, guid_tail)[..] else {
             return None;
         };
         let before = removed.len();
         for entry in table {
-            let [entry_at, entry_end] = records.offsets(*entry) else {
-                return None;
-            };
-            if !contains_consecutive_guid_pair(bytes.get(*entry_at..*entry_end)?) {
+            let (entry_at, entry_end) = records.sole_frame(bytes, *entry)?;
+            if !contains_consecutive_guid_pair(bytes.get(entry_at..entry_end)?) {
                 continue;
             }
-            let nodes = selection_body_nodes(stream, *entry_at, *entry_end)?;
+            let nodes = selection_body_nodes(stream, entry_at, entry_end)?;
             if nodes.is_empty() {
                 return None;
             }
@@ -941,10 +929,8 @@ fn browser_node(
     if stream_types.is_other(record_index, BROWSER_NODE_TYPE_GUID) {
         return None;
     }
-    let [node_at, node_end] = records.offsets(record_index) else {
-        return None;
-    };
-    let record = bytes.get(*node_at..*node_end)?;
+    let (node_at, node_end) = records.sole_frame(bytes, record_index)?;
+    let record = bytes.get(node_at..node_end)?;
     let payload = super::super::presentation::parse_browser_node_payload(record)?;
     let creating_scope = payload.creating_scope?;
     if payload.end_offset != record.len() {

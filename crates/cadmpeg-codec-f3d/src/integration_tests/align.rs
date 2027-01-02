@@ -120,3 +120,66 @@ fn an_align_scope_reports_a_passed_over_readable_frame() {
         );
     });
 }
+
+#[test]
+fn an_align_scope_does_not_count_a_partial_frame_as_readable() {
+    use crate::design::decode::scopes::parameter_scope::{
+        decode_parameter_scopes, ParameterScopeSources,
+    };
+    use crate::test_support::move_face::{
+        push_transform_frame, MoveFaceFrame, OTHER_GUID, TRANSFORM_GUID,
+    };
+    use cadmpeg_f3d_native::records::feature::align::DesignAlignForm;
+    // The second frame of record 806 leaves one reference out, which only the
+    // marked frame of a move can do.
+    let types: [(&str, &str, u32, &str, &[u64]); 3] = [
+        (OTHER_GUID, "", 1, "Fusion", &[]),
+        (TRANSFORM_GUID, "", 2, "Fusion", &[]),
+        (OTHER_GUID, "", 3, "Fusion", &[]),
+    ];
+    let archive = crate::test_support::align::align_archive_with(
+        DesignAlignForm::Compact,
+        false,
+        false,
+        &types,
+        |bytes| {
+            for form in [4, 2] {
+                let start = bytes.len();
+                let frame = MoveFaceFrame {
+                    form,
+                    ..Default::default()
+                };
+                push_transform_frame(bytes, 806, &frame);
+                if form == 2 {
+                    // The first of the four marked references, after the
+                    // header, the zero run, the scalar and two null bytes.
+                    let at = start + 31;
+                    bytes[at] = 0;
+                    bytes.drain(at + 1..at + 11);
+                }
+            }
+        },
+    );
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        let registered = crate::design::decode::meta::decode_types(scan).unwrap();
+        let result = decode_parameter_scopes(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            scan,
+            &ParameterScopeSources {
+                types: &registered,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let envelope = result.scopes[0].align_envelope().expect("an envelope");
+        assert!(envelope.motion.is_some(), "{:#?}", result.losses);
+        assert!(
+            result
+                .losses
+                .iter()
+                .all(|loss| !loss.message.contains("another readable frame")),
+            "{:#?}",
+            result.losses
+        );
+    });
+}

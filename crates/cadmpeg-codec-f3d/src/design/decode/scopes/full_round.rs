@@ -95,7 +95,8 @@ fn selection(
     scope_record_index: u32,
     record_index: u32,
 ) -> Option<DesignFullRoundSelection> {
-    let (start, frame) = paired_frame(bytes, records, record_index)?;
+    let (start, paired) = records.sole_frame(bytes, record_index)?;
+    let frame = bytes.get(start..paired)?;
     let paired = start.checked_add(frame.len())?;
     let head = frame.get(..prefix::LEN)?;
     let face_list_record = record_index.checked_add(9)?;
@@ -165,26 +166,15 @@ fn selection(
     })
 }
 
-/// The start and the bytes of the frame between the two headers of
-/// `record_index`.
-pub(super) fn paired_frame<'a>(
-    bytes: &'a [u8],
-    records: &IndexedRecordOffsets,
-    record_index: u32,
-) -> Option<(usize, &'a [u8])> {
-    let [start, paired] = records.offsets(record_index) else {
-        return None;
-    };
-    Some((*start, bytes.get(*start..*paired)?))
-}
-
 fn face(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_index: u32,
 ) -> Option<DesignFullRoundFace> {
-    let (start, frame) = paired_frame(bytes, records, record_index)
-        .filter(|(_, frame)| frame.len() == face_pick::LEN)?;
+    let (start, paired) = records.sole_frame(bytes, record_index)?;
+    let frame = bytes
+        .get(start..paired)
+        .filter(|frame| frame.len() == face_pick::LEN)?;
     let recipe_record_index = marked_record_reference(frame, face_pick::RECIPE_REFERENCE)?;
     if !zeros_in(frame, face_pick::ZERO_RUN_10..face_pick::PARAMETERS)
         || recipe_record_index.checked_add(1)? != record_index
@@ -214,8 +204,10 @@ fn face_list_names(
     center: &DesignFullRoundFace,
     sides: &[DesignFullRoundFace; 2],
 ) -> bool {
-    let Some((_, frame)) = paired_frame(bytes, records, record_index)
-        .filter(|(_, frame)| frame.len() == face_list::LEN)
+    let Some(frame) = records
+        .sole_frame(bytes, record_index)
+        .and_then(|(start, paired)| bytes.get(start..paired))
+        .filter(|frame| frame.len() == face_list::LEN)
     else {
         return false;
     };

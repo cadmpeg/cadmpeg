@@ -248,6 +248,12 @@ fn scope_matrix_links_hold(
         && operation.face_group.is_none()
 }
 
+/// Whether the frame that a scope of `kind` marks for its transform can leave
+/// some of its references out.
+fn admits_partial_frame(kind: &scope::DesignFeatureKind) -> bool {
+    *kind == scope::DesignFeatureKind::Move
+}
+
 pub(super) fn exact_align_operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -258,7 +264,7 @@ pub(super) fn exact_align_operation(
         bytes,
         records,
         envelope.first_reference.value,
-        false,
+        admits_partial_frame(&scope::DesignFeatureKind::Align),
         class_types,
     )?;
     if operation.form != direct_face::DesignMoveForm::Form4 || version.is_none() {
@@ -293,8 +299,13 @@ fn marked_move_transform(
     {
         return None;
     }
-    let (_, mut operation) =
-        marked_transform(bytes, records, transform_record_index, true, class_types)?;
+    let (_, mut operation) = marked_transform(
+        bytes,
+        records,
+        transform_record_index,
+        admits_partial_frame(&scope.kind()),
+        class_types,
+    )?;
     operation.transform_reference_offset = Some(u64_from_index(transform_at));
     Some(operation)
 }
@@ -422,7 +433,8 @@ pub(super) fn exact_move_face_operation(
     let mut unread_registration = None;
     let mut seen_readable = false;
     let mut passed_over = false;
-    let readable = transform_frames(bytes, records, transform, false, class_types).filter_map(
+    let partial = admits_partial_frame(&scope.kind());
+    let readable = transform_frames(bytes, records, transform, partial, class_types).filter_map(
         |TransformFrame {
              class,
              registration,
@@ -893,7 +905,7 @@ pub(super) fn marked_move_transform_loss(
         bytes,
         records,
         operation.transform_record_index,
-        true,
+        admits_partial_frame(&scope.kind()),
         class_types,
     )
     .filter_map(|frame| frame.reading)
@@ -948,8 +960,13 @@ pub(super) fn exact_modify_operation(
     {
         return None;
     }
-    let (_, mut motion) =
-        marked_transform(bytes, records, transform_record_index, false, class_types)?;
+    let (_, mut motion) = marked_transform(
+        bytes,
+        records,
+        transform_record_index,
+        admits_partial_frame(&scope.kind()),
+        class_types,
+    )?;
     motion.transform_reference_offset = Some(u64_from_index(transform_at));
     Some(DesignModifyOperation {
         motion,
@@ -1012,7 +1029,7 @@ pub(crate) fn move_operation_links_hold(
                         .is_some_and(|prefix| prefix.leading.is_some()))
                 && (operation.form != direct_face::DesignMoveForm::Form2
                     || operation.prefix.as_ref().is_some_and(|prefix| {
-                        let partial = scope.kind() == scope::DesignFeatureKind::Move
+                        let partial = admits_partial_frame(&scope.kind())
                             && operation.transform_reference_offset.is_some();
                         prefix.references_admit(operation.form, partial)
                     }))
@@ -1470,7 +1487,7 @@ fn unstated_scale_scope(
         .checked_sub(scope.byte_offset())
         .and_then(|prefix| parameter_scope_payload_length(scope)?.checked_sub(prefix));
     let uniform = matches!(record.owners, ScaleOwners::Uniform);
-    let record_type = stream_types.get(u64::from(scope.record_index));
+    let registered = stream_types.contains_key(u64::from(scope.record_index));
     let count = references.count();
     let labeled = scope.label.is_some();
     conditions_met([
@@ -1498,11 +1515,11 @@ fn unstated_scale_scope(
             "axis owners and a reference table for several bodies",
         ),
         (
-            record_type.is_none(),
+            !registered,
             "a record type that the type table does not give",
         ),
         (
-            record_type.is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(OWNER_SCALE_TYPE_GUID)),
+            stream_types.is_other(scope.record_index, OWNER_SCALE_TYPE_GUID),
             "another record type",
         ),
     ])

@@ -877,9 +877,8 @@ fn tokenless_name_end(bytes: &[u8], at: usize, form: ClosingName) -> Option<usiz
     let references_end = references_at.checked_add(reference_count.checked_mul(4)?)?;
     let references = bytes.get(references_at..references_end)?;
     let end = references_end.checked_add(form.discriminator_len())?;
-    let discriminator = bytes.get(references_end..end)?;
     let is_name = references.chunks_exact(4).all(|word| word != [0; 4])
-        && discriminator.iter().all(|byte| *byte == 0);
+        && zeros_in(bytes, references_end..end);
     is_name.then_some(end)
 }
 
@@ -2113,11 +2112,7 @@ fn frame_owner(
     let operands = start.checked_add(24)?;
     let (paired, _) = paired_record(bytes, offsets, operands, record_index)
         .filter(|(paired, _)| *paired < end)?;
-    let reaches_paired = |run_end: usize| {
-        bytes
-            .get(run_end..paired)
-            .is_some_and(|rest| rest.iter().all(|byte| *byte == 0))
-    };
+    let reaches_paired = |run_end: usize| zeros_in(bytes, run_end..paired);
     sole((operands..paired).filter_map(|at| {
         let marked = marked_record_reference(bytes, at)
             .map(|owner| (owner, MARKED_REFERENCE_LEN))
@@ -2367,12 +2362,7 @@ fn parse_dimension_annotation_frame_with_offsets(
             };
             cursor = next;
         }
-        if !valid
-            || bytes
-                .get(cursor..paired_byte_offset)?
-                .iter()
-                .any(|byte| *byte != 0)
-        {
+        if !valid || !zeros_in(bytes, cursor..paired_byte_offset) {
             continue;
         }
         let mut operand_members = [0u32; 64];

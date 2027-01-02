@@ -1932,6 +1932,7 @@ fn resolve_recipe_member<'a>(
         recipe_index,
     } = member;
     caches.search_exhausted = false;
+    let mut sides_stopped = false;
     let found: Result<_, CodecError> = match first_kind {
         ConstructionRecipeKind::Face | ConstructionRecipeKind::BoundedFace => {
             let Some(result) = parse_face_operand_with_index(
@@ -1951,6 +1952,7 @@ fn resolve_recipe_member<'a>(
                 return Ok(None);
             };
             let mut operand = result?;
+            sides_stopped = operand.recipe_search_exhaustions != 0;
             let Ok(recipe_record_index) = i32::try_from(operand.recipe_record_index()) else {
                 return Ok(None);
             };
@@ -2060,7 +2062,7 @@ fn resolve_recipe_member<'a>(
         ConstructionRecipeKind::Body => Ok(None),
     };
     // A search that stopped at its work limit found no answer, not an absent one.
-    Ok(found?.or_else(|| caches.search_exhausted.then_some(Finding::Exhausted)))
+    Ok(found?.or_else(|| (caches.search_exhausted || sides_stopped).then_some(Finding::Exhausted)))
 }
 
 fn picked(
@@ -2669,6 +2671,26 @@ mod tests {
         append: impl FnOnce(&mut crate::test_support::record_archive::RecordArchive),
         program: &[i32],
     ) -> Vec<u8> {
+        recipe_archive(
+            "edge_recipe_data",
+            flag,
+            names,
+            contexts,
+            locators,
+            append,
+            program,
+        )
+    }
+
+    fn recipe_archive(
+        family: &str,
+        flag: u8,
+        names: &[(&str, u32)],
+        contexts: &[&str],
+        locators: [Option<u32>; 2],
+        append: impl FnOnce(&mut crate::test_support::record_archive::RecordArchive),
+        program: &[i32],
+    ) -> Vec<u8> {
         use crate::test_support::{lp_utf16, push_reference_u64};
         use cadmpeg_test_support::bytes::push_lp;
         const COMPANION: (&str, u32) = ("6CCF41D5-40BE-48ED-A834-18F3EAED6C57", 1);
@@ -2717,7 +2739,7 @@ mod tests {
             );
         }
         words(&mut recipe, &[0]);
-        push_lp(&mut recipe, "edge_recipe_data");
+        push_lp(&mut recipe, family);
         for word in program {
             recipe.extend_from_slice(&word.to_le_bytes());
         }
@@ -2825,7 +2847,7 @@ mod tests {
             let header_index =
                 crate::design::decode::operands::face_sources::indexed_operand_headers(&headers);
             let mut recipes = crate::design::decode::parameters::decode_recipes(scan).unwrap();
-            recipes.retain(|recipe| recipe.kind == ConstructionRecipeKind::Edge);
+            recipes.retain(|recipe| recipe.kind != ConstructionRecipeKind::Body);
             let scope_histories =
                 crate::test_support::history::drafted_histories(histories.iter().map(|history| {
                     let body = history.states().iter().any(|state| state.state_id == 5);
@@ -3003,6 +3025,34 @@ mod tests {
         program.extend_from_slice(&[1, -1, 2, 5, -1, 7, -1]);
         program.extend_from_slice(&[0; 3000]);
         let archive = projected_archive(
+            0,
+            &[("8", 800)],
+            &[NO_COMPONENT],
+            [None; 2],
+            |_| {},
+            &program,
+        );
+        let history =
+            body_state_with_inserted("f3d:Breps/BREP.body.smbh:asm-history#0", 5, vec![1]);
+
+        let derivation =
+            resolved_derivation(&archive, &[BODY_SCOPE, SKETCH], &[history], None, None);
+
+        assert!(derivation.resolved_source.is_none());
+        assert!(derivation.recipe_search_exhausted);
+    }
+
+    #[test]
+    fn a_face_source_search_that_stops_inside_a_side_clause_is_marked() {
+        // One face node whose side clauses take the side search past its work
+        // limit, so the member names no face.
+        let mut program = vec![0, -1, 1];
+        program.extend_from_slice(&[-1, -1, 2, 1, -1, 0, -1, 2, -1, 2, 5, -1, 7, -1]);
+        for _ in 0..950 {
+            program.extend_from_slice(&[1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 2, -1, 0, 0, -1]);
+        }
+        let archive = recipe_archive(
+            "face_recipe_data",
             0,
             &[("8", 800)],
             &[NO_COMPONENT],

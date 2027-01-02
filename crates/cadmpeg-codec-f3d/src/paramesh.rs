@@ -18,6 +18,7 @@ use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::bytes::{take_at_checked, RangeError};
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, ExpandWriter, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -1748,12 +1749,10 @@ impl ParamMeshHeader {
                 "paramesh container declares an unknown version".into(),
             ));
         }
-        let reserved = MAGIC
-            .len()
-            .checked_add(4)
-            .and_then(|start| bytes.get(start..PROTOBUF_COUNT_AT))
-            .ok_or_else(|| CodecError::malformed("paramesh container is truncated"))?;
-        if reserved.iter().any(|byte| *byte != 0) {
+        if bytes.len() < PROTOBUF_COUNT_AT {
+            return Err(CodecError::malformed("paramesh container is truncated"));
+        }
+        if !zeros_in(bytes, const { MAGIC.len() + 4 }..PROTOBUF_COUNT_AT) {
             return Err(CodecError::malformed(
                 "paramesh reserved header bytes are not zero",
             ));

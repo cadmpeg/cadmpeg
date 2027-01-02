@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::prologue_fields::nullable_reference;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::design::{design_feature_family, DesignFeatureFamily};
@@ -256,14 +257,9 @@ impl Members<'_> {
     }
 
     pub(super) fn reference(&mut self) -> Option<Nullable> {
-        match self.0.u8()? {
-            0 => return Some(Nullable::Absent),
-            1 => {}
-            _ => return None,
-        }
-        let target = self.0.u32_le()?;
-        self.zeros(const { MARKED_REFERENCE_LEN - 5 })?;
-        Some(Nullable::Record(target))
+        let (target, len) = nullable_reference(self.0.unread(), 0, false)?;
+        self.0.skip(len)?;
+        Some(target.map_or(Nullable::Absent, Nullable::Record))
     }
 
     pub(super) fn run(&mut self) -> Option<Vec<u32>> {

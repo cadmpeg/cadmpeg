@@ -5222,18 +5222,16 @@ fn decode_arc_fields<const N: usize, const R: usize>(
         let values = f64s_at::<N>(payload, 133)?;
         let [center, first, second] = sketch_scalar_vectors::<3>(&values)?;
         let vector = |[x, y, z]: [f64; 3]| UnitVector3::new(Vector3::new(x, y, z));
+        let (stored_radii, &[start, end]) = values.get(9..)?.split_last_chunk::<2>()?;
         let mut radii = [PositiveLength::new(1.0)?; R];
-        for (radius, stored) in radii.iter_mut().zip(&values[9..]) {
+        for (radius, stored) in radii.iter_mut().zip(stored_radii) {
             *radius = PositiveLength::new(*stored)?;
         }
         Some((
             FinitePoint3::new(Point3::new(center[0], center[1], center[2]))?,
             [vector(first)?, vector(second)?],
             radii,
-            [
-                Angle::new(*values.get(N.checked_sub(2)?)?)?,
-                Angle::new(*values.get(N.checked_sub(1)?)?)?,
-            ],
+            [Angle::new(start)?, Angle::new(end)?],
         ))
     })();
     let Some((center, directions, mut radii, angles)) = fields else {
@@ -5639,38 +5637,26 @@ const COMPACT_LINE_VALUES: usize = 9;
 
 fn decode_compact_line(
     payload: &[u8],
+    values_at: usize,
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
-    const VALUES_AT: usize = 133;
-    const REFERENCE_AT: usize = VALUES_AT + 9 * 8;
-    let mut values = [0.0; 9];
-    for (ordinal, value) in values.iter_mut().enumerate() {
-        let Some(offset) = ordinal
-            .checked_mul(8)
-            .and_then(|delta| VALUES_AT.checked_add(delta))
-        else {
-            return Ok(None);
-        };
-        let Some(parsed) = View::f64_le_at(payload, offset) else {
-            return Ok(None);
-        };
-        *value = parsed;
-    }
+    let Some((mut vectors, reference_at)) = f64s_at::<9>(payload, values_at)
+        .and_then(|values| sketch_scalar_vectors::<3>(&values))
+        .zip(values_at.checked_add(COMPACT_LINE_VALUES * 8))
+    else {
+        return Ok(None);
+    };
     // A z component that is floating-point noise below the resolution of the
     // same vector's own coordinates reads as zero.
-    let planar = [(0, 1, 2), (3, 4, 5), (6, 7, 8)]
-        .iter()
-        .all(|&(x, y, z)| planar_z_is_zero(values[x], values[y], values[z]));
+    let planar = vectors.iter().all(|&[x, y, z]| planar_z_is_zero(x, y, z));
     let normal = if planar {
-        for z in [2, 5, 8] {
-            values[z] = 0.0;
+        for vector in &mut vectors {
+            vector[2] = 0.0;
         }
         Vector3::new(0.0, 0.0, 1.0)
     } else {
-        let direction = Vector3::new(values[6], values[7], values[8]);
-        let Some(displaced) =
-            UnitVector3::normalized(Vector3::new(values[3], values[4], values[5]))
-        else {
+        let [_, extent, direction] = vectors.map(|[x, y, z]| Vector3::new(x, y, z));
+        let Some(displaced) = UnitVector3::normalized(extent) else {
             return Ok(None);
         };
         let displaced_raw = *displaced.as_raw();
@@ -5685,18 +5671,29 @@ fn decode_compact_line(
         }
         direction
     };
-    let plain = marked_u32(payload, REFERENCE_AT).is_some_and(|(_, reference_end)| {
+    let plain = marked_u32(payload, reference_at).is_some_and(|(_, reference_end)| {
         reference_end
             .checked_add(6)
             .and_then(|end| payload.get(reference_end..end))
             == Some(&[0; 6])
     });
     if !plain
-        && cadmpeg_f3d_native::bytes::typed_local_reference_target(payload, REFERENCE_AT).is_none()
+        && cadmpeg_f3d_native::bytes::typed_local_reference_target(payload, reference_at).is_none()
     {
         return Ok(None);
     }
-    decode_line_components(&values, normal, record_at)
+    decode_line_components(vectors.as_flattened(), normal, record_at)
+}
+
+/// The count of doubles that the line at `values_at` stores.
+pub(crate) fn stored_line_values(
+    bytes: &[u8],
+    values_at: usize,
+) -> Result<Option<usize>, CodecError> {
+    if decode_line_values(bytes, values_at, values_at)?.is_some() {
+        return Ok(Some(12));
+    }
+    Ok(decode_compact_line(bytes, values_at, values_at)?.map(|_| COMPACT_LINE_VALUES))
 }
 
 const PLANAR_Z_NOISE_ULPS: f64 = 1024.0;
@@ -5708,12 +5705,10 @@ pub(in crate::design) fn planar_z_is_zero(x: f64, y: f64, z: f64) -> bool {
 /// Raw z components of a compact planar line at `payload` offset 133 when
 /// at least one is nonzero and each is noise admitted by [`planar_z_is_zero`].
 pub(in crate::design) fn compact_planar_line_z_noise(payload: &[u8]) -> Option<[f64; 3]> {
-    let values = f64s_at::<9>(payload, 133)?;
-    let raw = [values[2], values[5], values[8]];
-    let noise = raw.iter().any(|z| *z != 0.0)
-        && values
-            .chunks_exact(3)
-            .all(|vector| planar_z_is_zero(vector[0], vector[1], vector[2]));
+    let vectors = sketch_scalar_vectors::<3>(&f64s_at::<9>(payload, 133)?)?;
+    let raw = vectors.map(|[_, _, z]| z);
+    let noise =
+        raw.iter().any(|z| *z != 0.0) && vectors.iter().all(|&[x, y, z]| planar_z_is_zero(x, y, z));
     noise.then_some(raw)
 }
 
@@ -5724,7 +5719,8 @@ fn decode_line_family(
     if let Some(geometry) = decode_line(payload, record_at)? {
         return Ok(Some((geometry, 12)));
     }
-    Ok(decode_compact_line(payload, record_at)?.map(|geometry| (geometry, COMPACT_LINE_VALUES)))
+    Ok(decode_compact_line(payload, 133, record_at)?
+        .map(|geometry| (geometry, COMPACT_LINE_VALUES)))
 }
 
 fn decode_line_values(

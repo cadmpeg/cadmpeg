@@ -44,7 +44,6 @@ use cadmpeg_f3d_native::records::feature::coil::DesignCoilSelection;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::parameters::DesignParameter;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 
@@ -125,7 +124,7 @@ pub(super) fn exact_coil_placement(
         }
         let selection_record_index = *scope.reference_members().values().next()?;
         let transform_record_index = *scope.reference_members().values().nth(1)?;
-        let (selection_start, _) = sole(records.frames(selection_record_index))?;
+        let (selection_start, _) = records.sole_frame(bytes, selection_record_index)?;
         let (selection_class_tag, selection_after_tag) =
             lp_ascii_filtered_view(bytes, selection_start, 3..=3, u8::is_ascii_digit)?;
         if selection_after_tag != selection_start.checked_add(7)?
@@ -133,7 +132,8 @@ pub(super) fn exact_coil_placement(
         {
             return None;
         }
-        let (transform_start, transform_paired) = sole(records.frames(transform_record_index))?;
+        let (transform_start, transform_paired) =
+            records.sole_frame(bytes, transform_record_index)?;
         let (transform_class_tag, transform_after_tag) =
             lp_ascii_filtered_view(bytes, transform_start, 3..=3, u8::is_ascii_digit)?;
         if transform_after_tag != transform_start.checked_add(7)?

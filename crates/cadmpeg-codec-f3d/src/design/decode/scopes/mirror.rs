@@ -3,7 +3,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::full_round::paired_frame;
 use crate::design::scope_members::ScopeGroups;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
@@ -57,7 +56,8 @@ fn exact_legacy_mirror_scope_count(
         return None;
     }
     let count_record_index = *scope.reference_members().values().nth(3)?;
-    let (start, frame) = paired_frame(bytes, records, count_record_index)?;
+    let (start, end) = records.sole_frame(bytes, count_record_index)?;
+    let frame = bytes.get(start..end)?;
     if frame.len() != mirror_441_count::LEN {
         return None;
     }

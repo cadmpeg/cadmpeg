@@ -344,8 +344,7 @@ pub(in crate::design::decode) fn indexed_single_input_carrier<'a>(
     if !accepts(guid, version) {
         return Ok(None);
     }
-    let mut frames = records.frames(carrier);
-    let (Some((start, end)), None) = (frames.next(), frames.next()) else {
+    let Some((start, end)) = records.sole_frame(bytes, carrier) else {
         return Ok(None);
     };
     let Some(decoded) = point_direction_carrier_at(
