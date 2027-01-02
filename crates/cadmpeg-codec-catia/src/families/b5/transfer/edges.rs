@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, EdgeId, ProceduralCurveId, SurfaceId, VertexId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::covers_full_turn;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Edge, Sense};
@@ -144,7 +145,7 @@ fn arcs_match_endpoints(
         } else {
             0.0
         };
-        if span < std::f64::consts::TAU - ang_tol {
+        if !covers_full_turn(span, ang_tol) {
             let start = a0.min(a1);
             let ref_x = circle.frame().reference().as_raw();
             let ref_y = circle.frame().binormal();

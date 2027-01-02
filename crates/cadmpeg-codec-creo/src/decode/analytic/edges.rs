@@ -823,8 +823,8 @@ pub(in crate::decode) fn circle_interval_in_cylinder_frames(
     };
     let positive_span = f64::rem_euclid(last_angle - first_angle, std::f64::consts::TAU);
     (positive_span > tolerances.angle_eps
-        && positive_span < std::f64::consts::TAU - tolerances.angle_eps)
-        .then_some(())?;
+        && !covers_full_turn(positive_span, tolerances.angle_eps))
+    .then_some(())?;
     let mut selected: Option<f64> = None;
     for (frame, [angular, axial]) in frames {
         let origin = frame.frame().origin();

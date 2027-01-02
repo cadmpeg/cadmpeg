@@ -18,6 +18,7 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::is_full_turn;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
@@ -517,7 +518,7 @@ pub(crate) fn resolve_arc(
         } else {
             f64::rem_euclid(a1 - a2, TAU)
         };
-        if sweep <= MIN_CURVE_LENGTH_MM || (TAU - sweep).abs() <= MIN_CURVE_LENGTH_MM {
+        if sweep <= MIN_CURVE_LENGTH_MM || is_full_turn(sweep, MIN_CURVE_LENGTH_MM) {
             return Some(ResolvedArc::FullCircle { center, radius });
         }
         return Some(ResolvedArc::Segment(Seg2d::Arc {

@@ -7,6 +7,7 @@ use super::payload_content::{FeaturePayloadBlock, FeaturePayloadContent};
 use super::surface_branches::FeatureSurfaceConstructionBranch;
 use super::{offset_data_block_bytes, FeatureOperationLabel, FeatureSurfaceConstructionReference};
 use crate::container::{Container, OffsetBlockId};
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::unique_index;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
@@ -226,22 +227,16 @@ pub(in crate::native) fn feature_surface_construction_payloads(
     post_branch_references: &[FeatureSurfaceConstructionReference],
 ) -> Result<(Vec<FeatureSurfaceConstructionPayload>, usize), cadmpeg_core::CodecError> {
     let blocks = offset_data_block_bytes(container)?;
-    let mut labels_by_id = BTreeMap::<&str, &str>::new();
-    let mut conflicting_labels = std::collections::BTreeSet::<&str>::new();
+    let mut labels_by_id = BTreeMap::<&str, Option<&str>>::new();
     for label in operation_labels {
-        let first = *labels_by_id
-            .entry(label.id.as_str())
-            .or_insert(label.value.as_str());
-        if first != label.value.as_str() {
-            conflicting_labels.insert(label.id.as_str());
-        }
+        insert_consistent(&mut labels_by_id, label.id.as_str(), label.value.as_str());
     }
     let envelopes_by_op = group_by_operation(references, |r| r.operation_label.as_str());
     let mut branches_by_op = group_by_operation(branches, |b| b.operation_label.as_str());
     let mut post_by_op = group_by_operation(post_branch_references, |r| r.operation_label.as_str());
     let mut output = Vec::new();
     'operation: for (operation_label, envelope_group) in envelopes_by_op {
-        let Some(kind) = labels_by_id.get(operation_label) else {
+        let Some(Some(kind)) = labels_by_id.get(operation_label) else {
             continue;
         };
         if !matches!(*kind, "SKIN" | "Studio Surface") {
@@ -318,7 +313,11 @@ pub(in crate::native) fn feature_surface_construction_payloads(
             content,
         });
     }
-    Ok((output, conflicting_labels.len()))
+    let conflicting = labels_by_id
+        .values()
+        .filter(|value| value.is_none())
+        .count();
+    Ok((output, conflicting))
 }
 
 fn push_surface_reference<'a>(

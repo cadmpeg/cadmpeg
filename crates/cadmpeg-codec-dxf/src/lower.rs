@@ -2310,8 +2310,7 @@ impl Lowerer<'_> {
                         }
                     }
                     [(a, ha), (b, hb), (c, hc), (d, hd)] => {
-                        tris.push([*a, *b, *c]);
-                        tris.push([*a, *c, *d]);
+                        tris.extend(fan_indices([*a, *b, *c, *d]));
                         if !*ha {
                             feat_edges.push([*a, *b]);
                         }

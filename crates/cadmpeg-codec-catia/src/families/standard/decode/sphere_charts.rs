@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
+use cadmpeg_ir::scalar::covers_full_turn;
 use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 
@@ -259,7 +260,7 @@ impl ArcLocus {
         };
         let start = azimuth(0.0);
         let turn = self.sweep.signum() * self.normal.z.signum();
-        let azimuth_sweep = if self.sweep.abs() >= TAU {
+        let azimuth_sweep = if covers_full_turn(self.sweep, 0.0) {
             TAU
         } else {
             f64::rem_euclid((azimuth(1.0) - start) * turn, TAU)

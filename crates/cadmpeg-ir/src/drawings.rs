@@ -7,6 +7,7 @@
 //! radians. A direction is not a unit vector.
 
 use crate::math::portable::Portable;
+use crate::scalar::covers_full_turn;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
@@ -990,11 +991,8 @@ impl DrawingCurveGeometry {
         radii: [PositiveLength; 2],
         range: Option<[f64; 2]>,
     ) -> Option<Self> {
-        let complete = std::f64::consts::TAU * (1.0 - TURN_RELATIVE_TOLERANCE);
-        let range = range.filter(|[start, end]| {
-            let turned = (end - start).abs() >= complete;
-            !turned
-        });
+        let slack = std::f64::consts::TAU * TURN_RELATIVE_TOLERANCE;
+        let range = range.filter(|[start, end]| !covers_full_turn(end - start, slack));
         let [radius, minor] = radii;
         if radius != minor {
             let range = match range {

@@ -32,6 +32,7 @@ use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::numeric::planar::polygon_area_twice;
+use cadmpeg_ir::scalar::is_full_turn;
 use cadmpeg_ir::scalar::reflected_knots;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
@@ -541,7 +542,7 @@ fn one_turn_axis(surface: &AnalyticSurface, loops: &[LoopTrace], axis: usize) ->
     let other = usize::from(axis == 0);
     let seamless = |loop_: &LoopTrace| {
         let [start, end] = loop_.ends;
-        ((end[axis] - start[axis]).abs() - tau).abs() <= reach
+        is_full_turn(end[axis] - start[axis], reach)
             && (end[other] - start[other]).abs() <= BOX_MARGIN * start[other].abs().max(1.0)
     };
     let first = loops.iter().find(|loop_| seamless(loop_))?;

@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::scalar::covers_full_turn;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
@@ -43,8 +44,7 @@ const ARC_CHORDS: u32 = 16;
 // resource-cap: MAX_PROFILE_SEGMENTS = 4
 const MAX_PROFILE_SEGMENTS: usize = 4096;
 
-/// The turn from which a revolution is a full one.
-const FULL_TURN: f64 = TAU - FULL_TURN_SLACK;
+/// How far short of one turn a revolution is still a full one.
 const FULL_TURN_SLACK: f64 = 1.0e-12;
 
 /// A profile swept along the axis of its frame or turned about its y axis.
@@ -238,7 +238,8 @@ impl Segment {
             }
             (Some(a), Some(b)) => {
                 let turn = a.turn + b.turn;
-                (a.continues(&b) && turn.abs() < TAU).then(|| -(turn / 4.0).portable_tan() / 2.0)
+                (a.continues(&b) && !covers_full_turn(turn, 0.0))
+                    .then(|| -(turn / 4.0).portable_tan() / 2.0)
             }
             _ => None,
         }?;
@@ -702,7 +703,7 @@ fn turned(outlines: &[Outline], turn: f64, place: Place) -> Option<Boundary> {
         let (sin, cos) = angle.portable_sin_cos();
         [x * cos, y, -x * sin]
     };
-    let full = turn >= FULL_TURN;
+    let full = covers_full_turn(turn, FULL_TURN_SLACK);
     let angles = if full {
         [0.0, TAU / 3.0, 2.0 * TAU / 3.0]
     } else {

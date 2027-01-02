@@ -9,6 +9,7 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::numeric::planar::segment::directed_angle_parameter;
+use cadmpeg_ir::scalar::covers_full_turn;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
 const ELLIPSE_DEPARTURE_STEP: f64 = 1.0e-3;
@@ -61,7 +62,7 @@ pub(super) fn arc_range(geometry: &SketchGeometry) -> Option<[f64; 2]> {
     };
     let range = range.map(Angle::get);
     let sweep = (range[1] - range[0]).abs();
-    (sweep > 0.0 && sweep < std::f64::consts::TAU - FULL_CIRCLE_SPAN_TOLERANCE).then_some(range)
+    (sweep > 0.0 && !covers_full_turn(sweep, FULL_CIRCLE_SPAN_TOLERANCE)).then_some(range)
 }
 
 /// The part of an ellipse between two of its angles. The parameter of the

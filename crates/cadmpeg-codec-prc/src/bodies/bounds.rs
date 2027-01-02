@@ -20,6 +20,7 @@ use cadmpeg_ir::geometry::nurbs::{
 };
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::covers_full_turn;
 
 use super::input::{
     Affine2, BodyInput, CoedgeInput, EdgeInput, FaceInput, LoopInput, PcurveInput, PcurveInputKind,
@@ -187,7 +188,7 @@ pub(super) fn frame(input: &mut BodyInput, maps: &[Option<Affine2>]) -> Vec<Rect
                 _ => false,
             };
             let span = du.max(dv);
-            if angle && span >= TAU - TURN_TOLERANCE {
+            if angle && covers_full_turn(span, TURN_TOLERANCE) {
                 high[axis] = low[axis] + (high[axis] - low[axis]) * (TAU / span);
             }
         }

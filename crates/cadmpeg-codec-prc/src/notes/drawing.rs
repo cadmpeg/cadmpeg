@@ -7,6 +7,7 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::tessellation::fan_indices;
 
 use crate::model::globals::RgbColor;
 use crate::model::tess::TessMarkup;
@@ -143,8 +144,9 @@ pub(super) fn resolve_drawing(
             } => {
                 for corners in vertices.chunks_exact(4) {
                     if let [a, b, c, d] = corners {
-                        drawing.triangle([*a, *b, *c], &transform, mode, color);
-                        drawing.triangle([*a, *c, *d], &transform, mode, color);
+                        for triangle in fan_indices([*a, *b, *c, *d]) {
+                            drawing.triangle(triangle, &transform, mode, color);
+                        }
                     }
                 }
             }

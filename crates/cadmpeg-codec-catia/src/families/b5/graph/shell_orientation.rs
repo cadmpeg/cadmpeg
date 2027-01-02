@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -84,7 +85,6 @@ pub(super) fn chart_senses_of_frames<'a>(
     frames: impl Iterator<Item = &'a ObjectFrame>,
 ) -> BTreeMap<u32, Sense> {
     let mut senses = BTreeMap::new();
-    let mut ambiguous = BTreeSet::new();
     for (face, member) in frames
         .filter(|frame| matches!(frame.family, 0xb5 | 0xa8) && frame.class == 0x61)
         .filter_map(|frame| roster(frame.payload(bytes)?))
@@ -95,15 +95,12 @@ pub(super) fn chart_senses_of_frames<'a>(
         } else {
             Sense::Reversed
         };
-        if senses
-            .insert(face, sense)
-            .is_some_and(|other| other != sense)
-        {
-            ambiguous.insert(face);
-        }
+        insert_consistent(&mut senses, face, sense);
     }
-    senses.retain(|face, _| !ambiguous.contains(face));
     senses
+        .into_iter()
+        .filter_map(|(face, sense)| Some((face, sense?)))
+        .collect()
 }
 
 fn for_body(

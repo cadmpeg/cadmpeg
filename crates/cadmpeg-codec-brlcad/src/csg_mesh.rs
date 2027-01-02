@@ -10,7 +10,9 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::tessellation::{Meshed, ShadedTriangle, Tessellation, TessellationMesh};
+use cadmpeg_ir::tessellation::{
+    fan_indices, Meshed, ShadedTriangle, Tessellation, TessellationMesh,
+};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
@@ -145,8 +147,9 @@ pub(crate) fn emit_ellipsoid_tessellation(
             let b = r0.checked_add(next_k).unwrap_or(r0);
             let c = r1.checked_add(next_k).unwrap_or(r1);
             let d = r1.checked_add(k).unwrap_or(r1);
-            push_tri(a, b, c, &normals, &mut triangles);
-            push_tri(a, c, d, &normals, &mut triangles);
+            for [a, b, c] in fan_indices([a, b, c, d]) {
+                push_tri(a, b, c, &normals, &mut triangles);
+            }
         }
     }
     let last_ring = 1_u32
@@ -267,8 +270,9 @@ pub(crate) fn emit_tgc_tessellation(
             .unwrap_or(2);
         push_face(0, b1, b0, &vertices, &mut triangles);
         push_face(1, t0, t1, &vertices, &mut triangles);
-        push_face(b0, b1, t1, &vertices, &mut triangles);
-        push_face(b0, t1, t0, &vertices, &mut triangles);
+        for [a, b, c] in fan_indices([b0, b1, t1, t0]) {
+            push_face(a, b, c, &vertices, &mut triangles);
+        }
     }
 
     if triangles.is_empty() {

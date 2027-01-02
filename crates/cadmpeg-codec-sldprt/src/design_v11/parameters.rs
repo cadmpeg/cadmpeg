@@ -493,7 +493,7 @@ fn stored(parameter: &Parameter, display: Option<f64>) -> bool {
         })
 }
 
-const UNSTATED_UNIT_MM: [f64; 3] = [1.0, 25.4, 1000.0];
+const UNSTATED_UNIT_MM: [f64; 3] = [1.0, 25.4, NATIVE_TO_IR];
 
 /// The unit and number of the bare display `text` of a length whose
 /// `Linear` or `Ordinate` record states `metres` (`docs/formats/sldprt.md`).

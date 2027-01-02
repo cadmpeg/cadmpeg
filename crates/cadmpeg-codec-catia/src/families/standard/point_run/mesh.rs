@@ -15,6 +15,7 @@ use cadmpeg_ir::disjoint_set::labels;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, PlaneSurface};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::covers_full_turn;
 use cadmpeg_ir::scalar::reference::derive_reference_direction;
 
 use super::analytic::{
@@ -545,7 +546,7 @@ pub(super) fn circle_form(row: &[[f64; 3]], center: [f64; 3], radius: f64) -> Op
         radius,
     )
     .ok()?;
-    (sweep < std::f64::consts::TAU).then_some(CurveForm::Circle {
+    (!covers_full_turn(sweep, 0.0)).then_some(CurveForm::Circle {
         curve,
         range: [0.0, sweep],
     })

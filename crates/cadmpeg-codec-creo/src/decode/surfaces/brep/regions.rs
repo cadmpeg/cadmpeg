@@ -11,6 +11,7 @@ use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
 use cadmpeg_ir::numeric::planar::{
     circle_intersections, circle_touch, line_circle_contacts, LineCircleContacts,
 };
+use cadmpeg_ir::scalar::covers_full_turn;
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
@@ -313,7 +314,7 @@ fn outer_region(
                 .then_some(())?;
                 let [start, end] = curve.parameter_range?.endpoints();
                 let span = (end - start).abs();
-                (span > EPS_REGION && span < std::f64::consts::TAU - EPS_REGION).then_some(())?;
+                (span > EPS_REGION && !covers_full_turn(span, EPS_REGION)).then_some(())?;
                 let reference = circle.frame().reference().as_raw();
                 let transverse = circle.frame().axis().as_raw().cross(*reference);
                 let project = |angle: f64| {

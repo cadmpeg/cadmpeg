@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -166,7 +167,6 @@ pub(super) fn creations(
         .map(|feature| (&feature.id, feature))
         .collect::<HashMap<_, _>>();
     let mut moves = HashMap::new();
-    let mut ambiguous = std::collections::HashSet::new();
     for feature in features.iter() {
         let Some(scope) = feature
             .native_ref
@@ -216,10 +216,10 @@ pub(super) fn creations(
             });
         match (joined.next(), joined.next()) {
             (Some(occurrence), None) => {
-                moves.insert(feature.id.clone(), occurrence.id.clone());
+                insert_consistent(&mut moves, feature.id.clone(), occurrence.id.clone());
             }
             (Some(_), Some(_)) => {
-                ambiguous.insert(feature.id.clone());
+                moves.insert(feature.id.clone(), None);
             }
             (None, _) => {}
         }
@@ -270,17 +270,8 @@ pub(super) fn creations(
             else {
                 continue;
             };
-            if intent.component_record_index == Some(*component) && !ambiguous.contains(id) {
-                match moves.get(id) {
-                    None => {
-                        moves.insert(id.clone(), (*occurrence).clone());
-                    }
-                    Some(existing) if existing == *occurrence => {}
-                    Some(_) => {
-                        moves.remove(id);
-                        ambiguous.insert(id.clone());
-                    }
-                }
+            if intent.component_record_index == Some(*component) {
+                insert_consistent(&mut moves, id.clone(), (*occurrence).clone());
             }
         }
     }
@@ -299,6 +290,9 @@ pub(super) fn creations(
         feature.native_ref = cadmpeg_ir::native::native_record_id(group.id.clone());
     }
     moves
+        .into_iter()
+        .filter_map(|(id, occurrence)| Some((id, occurrence?)))
+        .collect()
 }
 
 fn component_name(definition: &ProductDefinition) -> Option<&str> {

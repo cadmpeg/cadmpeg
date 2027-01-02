@@ -10,6 +10,7 @@ use crate::vecmath::dot;
 use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::geometry::{analytic::LineCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::covers_full_turn;
 use std::f64::consts::TAU;
 
 const EPS_GENERATOR_POSITION: f64 = 1.0e-9;
@@ -24,7 +25,7 @@ pub(in crate::decode) struct CylinderPatch {
 impl CylinderPatch {
     pub(in crate::decode) fn is_partial(&self) -> bool {
         let span = self.bounds[0][1] - self.bounds[0][0];
-        span > EPS_GENERATOR_ANGLE && span < TAU - EPS_GENERATOR_ANGLE
+        span > EPS_GENERATOR_ANGLE && !covers_full_turn(span, EPS_GENERATOR_ANGLE)
     }
 
     fn directions(&self) -> [[f64; 3]; 3] {

@@ -9,6 +9,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::covers_full_turn;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::Tolerances;
 
@@ -316,7 +317,7 @@ fn verify_circular_1d(
     pitch1: f64,
 ) -> Option<(ResolvedConstraintOperand, Angle)> {
     let tol = env.tolerances.linear.get();
-    if pitch1.abs() <= MIN_PATTERN_PITCH_RAD || pitch1.abs() >= TAU {
+    if pitch1.abs() <= MIN_PATTERN_PITCH_RAD || covers_full_turn(pitch1, 0.0) {
         return None;
     }
     let (first_step, first_inst) = inst_curves.first()?;

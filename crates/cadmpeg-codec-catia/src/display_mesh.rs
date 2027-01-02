@@ -5,6 +5,7 @@
 
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_ir::scalar::covers_full_turn;
 use cadmpeg_ir::tessellation::UsedVertices;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -882,7 +883,7 @@ fn angle_in_range(angle: f64, start: f64, end: f64) -> bool {
         (end, start)
     };
     let span = hi - lo;
-    if span >= std::f64::consts::TAU {
+    if covers_full_turn(span, 0.0) {
         return true;
     }
     let delta = f64::rem_euclid(angle - lo, std::f64::consts::TAU);

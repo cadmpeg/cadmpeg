@@ -10,6 +10,7 @@ mod legacy;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -783,27 +784,20 @@ fn decode_legacy_curves(
     })?;
     scan_capped |= outcome == ScanOutcome::Capped;
 
-    let mut curve_sketch = BTreeMap::<String, String>::new();
-    let mut ambiguous_curves = BTreeSet::<String>::new();
+    let mut curve_sketch = BTreeMap::<String, Option<String>>::new();
     let outcome = db.scan_table("SketchCurves", |row| {
         if let (Some(cid), Some(sid)) = (
             ids::raw_value_key(&row.get("CurveID")),
             ids::raw_value_key(&row.get("SketchID")),
         ) {
-            if ambiguous_curves.contains(&cid) {
-                return Ok(());
-            }
-            if let Some(prev) = curve_sketch.get(&cid).cloned() {
-                if prev != sid {
-                    curve_sketch.remove(&cid);
-                    ambiguous_curves.insert(cid.clone());
+            insert_agreeing(&mut curve_sketch, cid.clone(), sid, |previous, sid| {
+                if previous != sid {
                     losses.push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
-                        "legacy CurveID {cid} appears in multiple sketches ({prev} and {sid})"
+                        "legacy CurveID {cid} appears in multiple sketches ({previous} and {sid})"
                     )));
                 }
-            } else {
-                curve_sketch.insert(cid, sid);
-            }
+                previous == sid
+            });
         }
         Ok(())
     })?;
@@ -815,7 +809,6 @@ fn decode_legacy_curves(
     let mut legacy = LegacyCtx {
         points: &points,
         curve_sketch: &curve_sketch,
-        ambiguous_curves: &ambiguous_curves,
         seen_curves: &mut seen_curves,
         curve_points: &mut curve_points,
         point_sketch: &point_sketch,
@@ -1040,8 +1033,8 @@ fn decode_legacy_curves(
 
 struct LegacyCtx<'a> {
     points: &'a BTreeMap<String, FinitePoint2>,
-    curve_sketch: &'a BTreeMap<String, String>,
-    ambiguous_curves: &'a BTreeSet<String>,
+    /// The sketch of each curve; `None` where rows name different sketches.
+    curve_sketch: &'a BTreeMap<String, Option<String>>,
     seen_curves: &'a mut BTreeSet<(String, String)>,
     curve_points: &'a mut BTreeMap<(String, String), Option<()>>,
     point_sketch: &'a BTreeMap<String, String>,
@@ -1091,10 +1084,11 @@ impl LegacyCtx<'_> {
         start_pt: Option<String>,
         end_pt: Option<String>,
     ) -> Option<(String, SketchEntityId)> {
-        if self.ambiguous_curves.contains(curve_key) {
+        let owner = self.curve_sketch.get(curve_key);
+        if owner == Some(&None) {
             return None;
         }
-        let Some(sk_key) = self.curve_sketch.get(curve_key) else {
+        let Some(Some(sk_key)) = owner else {
             self.losses
                 .push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
                     "legacy curve {curve_key} lacks SketchCurves owner row"

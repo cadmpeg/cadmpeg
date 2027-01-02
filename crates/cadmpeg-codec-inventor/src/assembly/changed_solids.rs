@@ -36,6 +36,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
@@ -83,8 +84,7 @@ pub(crate) fn joins(
     document: &RseInventory<'_>,
 ) -> Result<ChangedSolids, CodecError> {
     let mut result = ChangedSolids::default();
-    let mut descriptors: HashMap<u32, (u32, u8)> = HashMap::new();
-    let mut ambiguous: HashSet<u32> = HashSet::new();
+    let mut descriptors: HashMap<u32, Option<(u32, u8)>> = HashMap::new();
     for (_, version, table) in document.record_tables(&[SegmentKind::AmBRep]) {
         for record in &table.records {
             if record.type_id != crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE {
@@ -96,17 +96,12 @@ pub(crate) fn joins(
             let Ok(link) = crate::feature::parse_kernel_entity_link(record.payload, version) else {
                 continue;
             };
-            let existing = descriptors.get(&link.selection_source).copied();
-            match existing {
-                Some((entity_id, _)) if entity_id != link.entity_id => {
-                    descriptors.remove(&link.selection_source);
-                    ambiguous.insert(link.selection_source);
-                }
-                Some(_) => {}
-                None => {
-                    descriptors.insert(link.selection_source, (link.entity_id, link.state));
-                }
-            }
+            insert_agreeing(
+                &mut descriptors,
+                link.selection_source,
+                (link.entity_id, link.state),
+                |held, stated| held.0 == stated.0,
+            );
         }
     }
     let mut named: HashSet<u32> = HashSet::new();
@@ -126,12 +121,12 @@ pub(crate) fn joins(
                             )
                         })?;
                         for index in join.indices {
-                            match descriptors.get(&index) {
+                            match descriptors.get(&index).copied().flatten() {
                                 Some((entity_id, _)) => {
                                     named.insert(index);
                                     result.solids.push(ChangedSolid {
                                         path: join.path.clone(),
-                                        entity_id: *entity_id,
+                                        entity_id,
                                     });
                                 }
                                 None => {
@@ -178,11 +173,11 @@ pub(crate) fn joins(
                     if named.contains(&index) {
                         continue;
                     }
-                    match (index, descriptors.get(&index)) {
+                    match (index, descriptors.get(&index).copied().flatten()) {
                         (1, Some((entity_id, 0))) => {
                             named.insert(index);
-                            if beads.insert(*entity_id) {
-                                result.beads.push(*entity_id);
+                            if beads.insert(entity_id) {
+                                result.beads.push(entity_id);
                             }
                         }
                         (2, Some((_, 4))) => {
@@ -197,17 +192,11 @@ pub(crate) fn joins(
             }
         }
     }
-    result.unjoined_descriptors = ambiguous
-        .len()
-        .checked_add(
-            descriptors
-                .keys()
-                .filter(|index| !named.contains(index))
-                .count(),
-        )
-        .ok_or_else(|| {
-            CodecError::malformed("Inventor unjoined body descriptor count overflows")
-        })?;
+    // A descriptor that names no one entity joins no body.
+    result.unjoined_descriptors = descriptors
+        .iter()
+        .filter(|(index, entity)| entity.is_none() || !named.contains(index))
+        .count();
     Ok(result)
 }
 

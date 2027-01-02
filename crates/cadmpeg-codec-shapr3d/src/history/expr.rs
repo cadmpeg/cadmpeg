@@ -456,7 +456,7 @@ pub(crate) fn eval_expr_node(
                     let scalar = inner.as_scalar_f64()?;
                     match unit_code {
                         0 => {
-                            let m = scalar * 0.001;
+                            let m = scalar / METRES_TO_MM;
                             m.is_finite().then_some(EvalValue::LengthM(m))
                         }
                         _ => None,

@@ -9,6 +9,7 @@
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_check::draft::CommitSession;
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::graph::{keyed_cycles, Cycles};
 use cadmpeg_core::CodecError;
@@ -451,7 +452,6 @@ fn plant_orientations(
     losses: &mut Vec<LossNote>,
 ) -> BTreeMap<u64, Frame> {
     let mut frames = BTreeMap::new();
-    let mut conflicted = BTreeSet::new();
     for (representation, record) in exchange.entities("PLANT_CSG_SHAPE_REPRESENTATION") {
         let Some(values) = super::representation::item_values(record) else {
             continue;
@@ -501,26 +501,21 @@ fn plant_orientations(
             collect_tree(root, items, &mut seen, &mut tree);
         }
         for item in tree {
-            if conflicted.contains(&item) {
-                continue;
-            }
-            match frames.entry(item) {
-                Entry::Vacant(entry) => {
-                    entry.insert(frame);
-                }
-                Entry::Occupied(entry) if *entry.get() == frame => {}
-                Entry::Occupied(entry) => {
-                    entry.remove();
-                    conflicted.insert(item);
+            insert_agreeing(&mut frames, item, frame, |held, frame| {
+                if held != frame {
                     losses.push(StepLossCode::CsgPlantOrientationAmbiguous.note(format!(
                         "PLANT_CSG_SHAPE_REPRESENTATION #{representation} assigns item #{item} \
                          a different '{PLANT_ITEM_ORIENTATION}'; it keeps its own placement"
                     )));
                 }
-            }
+                held == frame
+            });
         }
     }
     frames
+        .into_iter()
+        .filter_map(|(item, frame)| Some((item, frame?)))
+        .collect()
 }
 
 fn csg_solid_roots(exchange: &Exchange) -> BTreeMap<u64, u64> {

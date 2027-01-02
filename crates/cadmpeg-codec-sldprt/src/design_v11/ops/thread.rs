@@ -11,6 +11,7 @@ use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::covers_full_turn;
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
@@ -151,7 +152,7 @@ fn surface_hand(surface: &NurbsSurface, axis: (Point3, Vector3)) -> Option<Hand>
 fn helix_hand(points: &[Point3], (origin, along): (Point3, Vector3)) -> Option<Hand> {
     let axis = UnitVector3::normalized(along)?;
     let (turn, advance) = axial_sweep(points, origin, axis, PI * 0.99)?;
-    if turn.abs() < TAU || advance == 0.0 {
+    if !covers_full_turn(turn, 0.0) || advance == 0.0 {
         return None;
     }
     Some(if (turn > 0.0) == (advance > 0.0) {

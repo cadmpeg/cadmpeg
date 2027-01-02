@@ -1046,7 +1046,7 @@ impl<'ov> SeamState<'ov> {
             }
             let mag = if let Some(range) = edge.param_range() {
                 let span = range.get()[1] - range.get()[0];
-                if span <= 0.0 || span >= TAU {
+                if span <= 0.0 || covers_full_turn(span, 0.0) {
                     return None;
                 }
                 span

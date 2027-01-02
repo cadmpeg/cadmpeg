@@ -6,6 +6,7 @@ use crate::model::ElementSummary;
 use crate::reader::ObjectGraph;
 use crate::value::FieldValue;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::covers_full_turn;
 
 use super::{ViewClassHandler, ViewsData};
 
@@ -471,7 +472,7 @@ fn parse_grid_arc(graph: &ObjectGraph) -> Option<GridGeometry> {
         || z_vec[2] < 0.0
         || !Vector3::new(0.0, 0.0, z_vec[2]).is_unit_within(AXIS_TOLERANCE)
         || sweep <= 0.0
-        || sweep >= std::f64::consts::TAU
+        || covers_full_turn(sweep, 0.0)
         || !radius_ft.is_finite()
         || radius_ft * sweep < SHORTEST_GRID_FEET
     {

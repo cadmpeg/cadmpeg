@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{BodyId, FaceId, TessellationId};
@@ -17,7 +17,7 @@ use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{
     fan_indices, strip_indices, ColorAddressing, MeshColors, ShadedTriangle, ShadedVertex,
     StripSwap, Tessellation, TessellationMesh, TessellationTriangleGroup,
-    TextureCoordinateAddressing, TextureCoordinates,
+    TextureCoordinateAddressing, TextureCoordinates, UsedVertices,
 };
 use cadmpeg_ir::topology::Color;
 
@@ -232,42 +232,30 @@ impl Built {
     }
 
     fn drop_unused_points(&mut self) -> Result<(), MeshError> {
-        const UNUSED: u32 = u32::MAX;
-        let mut renamed = vec![UNUSED; self.points.len()];
-        for &point in self
-            .triangles
-            .iter()
-            .flatten()
-            .chain(self.edges.iter().flatten())
-        {
-            let slot = usize::try_from(point)
-                .ok()
-                .and_then(|i| renamed.get_mut(i))
-                .ok_or_else(|| invalid("a point index is out of range"))?;
-            *slot = 0;
-        }
-        let mut kept = 0u32;
-        let mut points = Vec::new();
-        for (slot, &point) in renamed.iter_mut().zip(&self.points) {
-            if *slot != UNUSED {
-                *slot = kept;
-                kept = kept
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("too many points"))?;
-                points.push(point);
-            }
-        }
+        let used = UsedVertices::in_table_order(
+            self.points.len(),
+            self.triangles
+                .iter()
+                .flatten()
+                .chain(self.edges.iter().flatten())
+                .map(|&point| index_from_u32(point)),
+        )
+        .ok_or_else(|| invalid("a point index is out of range"))?;
         for point in self
             .triangles
             .iter_mut()
             .flatten()
             .chain(self.edges.iter_mut().flatten())
         {
-            if let Some(&new) = usize::try_from(*point).ok().and_then(|i| renamed.get(i)) {
+            if let Some(new) = used.get(index_from_u32(*point)) {
                 *point = new;
             }
         }
-        self.points = points;
+        self.points = used
+            .rows()
+            .iter()
+            .filter_map(|&row| self.points.get(row).copied())
+            .collect();
         Ok(())
     }
 }

@@ -51,6 +51,7 @@ use cadmpeg_ir::report::{
     export::{CensusBasis, EntityCensus},
     loss::LossNote,
 };
+use cadmpeg_ir::scalar::covers_full_turn;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector, OrthonormalFrame3};
@@ -6254,7 +6255,7 @@ impl RevolutionSweep {
                 "IGES Type 120 angular_interval sweep {sweep} is outside (0, {TAU} + {ANGULAR_TOLERANCE}]"
             )));
         }
-        if sweep < TAU {
+        if !covers_full_turn(sweep, 0.0) {
             Ok(Self::Partial(sweep))
         } else {
             Ok(Self::Full)

@@ -3013,7 +3013,7 @@ fn merge_arc_sweeps(sweeps: &[(f64, f64)]) -> Option<(f64, f64)> {
     let tau = std::f64::consts::TAU;
     let mut intervals = Vec::with_capacity(sweeps.len());
     for &(start, span) in sweeps {
-        if span >= tau - EPS_CYLINDER_ANGLE {
+        if covers_full_turn(span, EPS_CYLINDER_ANGLE) {
             return Some((0.0, tau));
         }
         let start = f64::rem_euclid(start, tau);

@@ -9,6 +9,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::scalar::is_full_turn;
 
 use crate::brep::convert::{evaluate, surface_domain, surface_point};
 use crate::brep::{
@@ -789,7 +790,7 @@ fn exact_range(
         return Some(edge.range);
     }
     if turns {
-        if near(TAU, travel) {
+        if is_full_turn(travel, SAME_PARAMETER * (1.0 + TAU)) {
             travel = TAU;
         } else if travel > TAU {
             return None;

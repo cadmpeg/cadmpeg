@@ -16,6 +16,7 @@ use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfile
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::numeric::planar::same_circle;
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use cadmpeg_ir::scalar::covers_full_turn;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::transform::Transform;
 
@@ -320,7 +321,7 @@ fn runs<'a>(edge: &PlanarSegment, curve: &Curve<'a>, tolerance: f64) -> Vec<Run<
             }
             let turn = (end_angle - start_angle).signum();
             let extent = (b - a).abs();
-            if extent >= TAU {
+            if covers_full_turn(extent, 0.0) {
                 return vec![Run {
                     id: curve.id,
                     span: [0.0, f64::INFINITY],

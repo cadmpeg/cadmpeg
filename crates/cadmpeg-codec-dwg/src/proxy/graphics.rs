@@ -16,6 +16,7 @@ use cadmpeg_ir::members::NonEmptyMembers;
 use cadmpeg_ir::pmi::{
     Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm, TextStyle,
 };
+use cadmpeg_ir::scalar::covers_full_turn;
 use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength};
 use cadmpeg_ir::tessellation::{fan_indices, Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::{
@@ -746,7 +747,7 @@ fn emit_circle_or_arc(
             Some((_, sweep))
                 if sweep.is_finite()
                     && sweep.abs() > GEOM_LEN_EPS
-                    && sweep.abs() < core::f64::consts::TAU - ANGLE_EPS =>
+                    && !covers_full_turn(sweep, ANGLE_EPS) =>
             {
                 let (s, e) = if sweep >= 0.0 {
                     (0.0, sweep)
@@ -876,8 +877,8 @@ fn emit_ellipse_wire(
                 let range = (start_angle.is_finite()
                     && end_angle.is_finite()
                     && end_angle > start_angle
-                    && end_angle - start_angle < core::f64::consts::TAU - ANGLE_EPS)
-                    .then_some([start_angle, end_angle]);
+                    && !covers_full_turn(end_angle - start_angle, ANGLE_EPS))
+                .then_some([start_angle, end_angle]);
                 if push_wire_edge(
                     &emit.entity_key,
                     ord,

@@ -4981,17 +4981,18 @@ pub(in super::super) fn transfer_native_brep(
                     )).with_entity(crate::identity::text(vis.edge, curve_id)));
                 }
             }
-            if range.is_some_and(|range| {
-                (range[1] - range[0]).abs() < std::f64::consts::TAU - EPS_FULL_TURN_AGREE
-            }) && matches!(
-                geometry.solved(),
-                Some(
-                    SolvedCurveGeometry::Circle(_)
-                        | SolvedCurveGeometry::Ellipse(_)
-                        | SolvedCurveGeometry::Parabola(_)
-                        | SolvedCurveGeometry::Hyperbola(_)
+            if range
+                .is_some_and(|range| !covers_full_turn(range[1] - range[0], EPS_FULL_TURN_AGREE))
+                && matches!(
+                    geometry.solved(),
+                    Some(
+                        SolvedCurveGeometry::Circle(_)
+                            | SolvedCurveGeometry::Ellipse(_)
+                            | SolvedCurveGeometry::Parabola(_)
+                            | SolvedCurveGeometry::Hyperbola(_)
+                    )
                 )
-            ) {
+            {
                 bounded_circle_curves.insert(*curve_id);
             }
             source_carriers.replace_curve_geometry(ctx, candidate, geometry)?;
