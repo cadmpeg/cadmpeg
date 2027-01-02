@@ -302,7 +302,7 @@ fn read_linear_run_block(
     }
     *at = at.checked_add(1)?;
     let pitch_tok = payload_token(payload, at)?;
-    let span_tok = payload_token(payload, at)?;
+    payload_token(payload, at)?;
 
     let count = resolve_named_count(count_tok.value(), ext_links, exp_tables)?;
     let pitch = resolve_expression_name(pitch_tok.value(), ext_links, exp_tables)?.to_owned();

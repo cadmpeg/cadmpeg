@@ -489,7 +489,7 @@ pub(crate) enum ModelRef {
 }
 
 impl ModelRef {
-    fn index(self) -> Option<usize> {
+    pub(super) fn index(self) -> Option<usize> {
         match self {
             Self::Null => None,
             Self::Index(index) => Some(index),
