@@ -51,7 +51,9 @@ pub fn cycles<T: IntoIterator<Item = usize>>(
 ) -> Cycles<usize> {
     let mut order: Vec<usize> = Vec::new();
     drop(order.try_reserve_exact(count));
-    order.extend(std::iter::repeat(0_usize).take(count));
+    for _ in 0..count {
+        order.push(0_usize);
+    }
     let mut to_cycle = Vec::new();
     let mut reached = 0;
     let mut incomplete = Vec::new();
@@ -109,7 +111,9 @@ pub fn cycles<T: IntoIterator<Item = usize>>(
                     set.sort_unstable();
                     if let Some(need) = count.checked_sub(to_cycle.len()) {
                         drop(to_cycle.try_reserve_exact(need));
-                        to_cycle.extend(std::iter::repeat(false).take(need));
+                        for _ in 0..need {
+                            to_cycle.push(false);
+                        }
                     }
                     for &member in &set {
                         order[member] = COMPLETE;

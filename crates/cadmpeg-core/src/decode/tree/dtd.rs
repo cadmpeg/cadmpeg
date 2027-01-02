@@ -448,10 +448,17 @@ impl<'text> Doctype<'text> {
                 .then(left.cmp(&right))
         });
         names.dedup_by(|later, earlier| declared[*later].name == declared[*earlier].name);
+        let mut roots = Vec::new();
+        roots
+            .try_reserve_exact(declared.len())
+            .map_err(|_| Stop::Unbounded)?;
+        for _ in 0..declared.len() {
+            roots.push(Roots::default());
+        }
         Ok(Some(Self {
             range: start..end,
             unread,
-            roots: vec![Roots::default(); declared.len()],
+            roots,
             declared,
             names,
             analysis,

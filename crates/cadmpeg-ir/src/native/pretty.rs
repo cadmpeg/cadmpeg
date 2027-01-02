@@ -178,7 +178,9 @@ impl NativeChunk {
         for (at, record) in records.iter().enumerate() {
             if at > 0 {
                 text.push_str(",\n");
-                text.extend(std::iter::repeat(' ').take(const { 2 * NATIVE_RECORD_INDENT_LEVEL }));
+                for _ in 0..const { 2 * NATIVE_RECORD_INDENT_LEVEL } {
+                    text.push(' ');
+                }
             }
             let record =
                 pretty_format_record(record.borrow(), NATIVE_RECORD_INDENT_LEVEL, &mut text);
