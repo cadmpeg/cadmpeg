@@ -122,6 +122,16 @@ pub enum XtLoss {
         /// Record type name (`SWEPT_SURF` or `SPUN_SURF`).
         kind: &'static str,
     },
+    /// An offset, blend, surface-curve or trimmed-curve record with a field
+    /// that does not read.
+    CarrierRecordUnread {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Byte offset of the record in the inflated stream.
+        offset: usize,
+        /// Record type name.
+        kind: &'static str,
+    },
     /// A surface or curve record whose support or basis reference is null.
     CarrierReferenceNull {
         /// Ordinal of the stream in the caller's stream list.
@@ -1070,6 +1080,7 @@ impl XtLoss {
             | Self::CarrierSweptScaleAssumed { stream, .. }
             | Self::CarrierSurfaceProfileUnresolved { stream, .. }
             | Self::CarrierSweepUnread { stream, .. }
+            | Self::CarrierRecordUnread { stream, .. }
             | Self::CarrierReferenceNull { stream, .. }
             | Self::CarrierSpunFrameAssumed { stream, .. }
             | Self::CarrierMeshReceiveAssumed { stream, .. }
@@ -1172,6 +1183,11 @@ impl std::fmt::Display for XtLoss {
                 f,
                 "{kind} at stream byte {offset} states a direction, axis, point or scale that \
                  does not read; the surface is omitted"
+            ),
+            Self::CarrierRecordUnread { offset, kind, .. } => write!(
+                f,
+                "{kind} at stream byte {offset} has a field that does not read; the record is \
+                 not transferred"
             ),
             Self::CarrierReferenceNull { offset, kind, .. } => write!(
                 f,

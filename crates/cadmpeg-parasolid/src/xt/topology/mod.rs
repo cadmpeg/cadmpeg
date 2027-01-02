@@ -1131,6 +1131,36 @@ impl Graph {
             .filter_map(|node| Self::trimmed_curve(node)?.err());
         offsets.chain(blends).chain(surface_curves).chain(trimmed)
     }
+
+    /// The node kind, record type name and position of each surface or curve
+    /// record that no decoder returns, because one of its fields does not read.
+    pub(crate) fn unread_carriers(
+        &self,
+    ) -> impl Iterator<Item = (NodeKind, &'static str, usize)> + '_ {
+        let unread = move |kind, record: &'static str, reads: fn(&Node) -> bool| {
+            self.of_kind(kind)
+                .filter(move |node| !reads(node))
+                .map(move |node| (kind, record, node.pos()))
+        };
+        unread(NodeKind::OffsetSurface, "OFFSET_SURF", |node| {
+            Self::offset_surface(node).is_some()
+        })
+        .chain(unread(NodeKind::BlendSurface, "BLENDED_EDGE", |node| {
+            Self::blend_surface(node).is_some()
+        }))
+        .chain(unread(NodeKind::SpCurve, "SP_CURVE", |node| {
+            Self::surface_curve(node).is_some()
+        }))
+        .chain(unread(NodeKind::TrimmedCurve, "TRIMMED_CURVE", |node| {
+            Self::trimmed_curve(node).is_some()
+        }))
+        .chain(unread(NodeKind::SweptSurface, "SWEPT_SURF", |node| {
+            Self::swept_surface(node).is_some()
+        }))
+        .chain(unread(NodeKind::SpunSurface, "SPUN_SURF", |node| {
+            Self::spun_surface(node).is_some()
+        }))
+    }
 }
 
 /// Decode validated type-60 offset-surface records.
@@ -1275,20 +1305,6 @@ impl Graph {
             profile_range: spun_profile_range([limits[2], limits[3]]),
             pos: node.pos(),
         })
-    }
-
-    /// The record type and position of each swept or spun surface that no
-    /// decoder returns, because one of its fields does not read.
-    pub(crate) fn unread_sweeps(&self) -> impl Iterator<Item = (&'static str, usize)> + '_ {
-        let swept = self
-            .of_kind(NodeKind::SweptSurface)
-            .filter(|node| Self::swept_surface(node).is_none())
-            .map(|node| ("SWEPT_SURF", node.pos()));
-        let spun = self
-            .of_kind(NodeKind::SpunSurface)
-            .filter(|node| Self::spun_surface(node).is_none())
-            .map(|node| ("SPUN_SURF", node.pos()));
-        swept.chain(spun)
     }
 }
 

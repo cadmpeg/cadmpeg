@@ -1072,17 +1072,25 @@ fn decode_stream(
             offset: null.pos,
             kind: null.record,
         }));
-    let unread_sweeps = emitter.pass.view.graph.unread_sweeps();
+    let unread = emitter.pass.view.graph.unread_carriers();
     emitter
         .state
         .native_facts
-        .extend(
-            unread_sweeps.map(|(kind, offset)| XtLoss::CarrierSweepUnread {
-                stream: emitter.pass.si,
-                offset,
-                kind,
-            }),
-        );
+        .extend(unread.map(|(node, kind, offset)| {
+            let stream = emitter.pass.si;
+            match node {
+                NodeKind::SweptSurface | NodeKind::SpunSurface => XtLoss::CarrierSweepUnread {
+                    stream,
+                    offset,
+                    kind,
+                },
+                _ => XtLoss::CarrierRecordUnread {
+                    stream,
+                    offset,
+                    kind,
+                },
+            }
+        }));
     let shaded_meshes = emit_meshes(emitter.state, emitter.pass, emitter.carriers)?;
     emitter.resolve_stream_offsets(&saved_offset_carriers, &mut pending_offsets)?;
     for (_, offset) in pending_offsets {
