@@ -2,6 +2,7 @@
 //! Views, drawings, and view-dependent presentation relationships.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::geometry::ProjectionOutcome;
 use super::properties::{
@@ -1110,7 +1111,7 @@ fn project_sheets(
         let mut unstated = false;
         let width: usize = if entry.form == 0 { 3 } else { 4 };
         let view_count = drawing_view_count(record).unwrap_or_default();
-        let mut items = Vec::with_capacity(view_count);
+        let mut items = Vec::new();
         for index in 0..view_count {
             let Some(start) = index
                 .checked_mul(width)

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The index file of a `.stpA` archive, which names its root files.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 /// Name of the index, in the root folder of the archive.
 pub(super) const NAME: &str = "stpa.ini";
 
@@ -57,7 +60,7 @@ pub(super) fn root_files(text: &str) -> Vec<String> {
             quoted ^= character == '"';
             character == ';' && !quoted
         });
-        let value = &value[..comment.unwrap_or(value.len())];
+        let value = comment.and_then(|pos| value.get(..pos)).unwrap_or(value);
         if value.contains('"') {
             names.extend(value.split('"').skip(1).step_by(2).map(str::to_owned));
         } else if !value.trim().is_empty() {

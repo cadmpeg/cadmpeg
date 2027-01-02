@@ -357,3 +357,32 @@ fn a_stream_with_a_damaged_chain_is_given_up_once() {
         .iter()
         .all(|loss| loss.code.local_code() != "container.noncanonical"));
 }
+
+#[test]
+fn truncated_prefixes_never_panic_and_zero_input_limit_refuses_session() {
+    use cadmpeg_core::decode::LimitScope;
+
+    let bytes = synthetic_binary_keycreator_ckd();
+    for len in [0usize, 1, 8, 16, bytes.len() / 2, bytes.len() - 1] {
+        let slice = bytes.get(..len).unwrap_or(&bytes);
+        drop(CkdCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
+        drop(CkdCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+    }
+
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_input_bytes = 0;
+    let err = CkdCodec
+        .decode(
+            &mut Cursor::new(&bytes),
+            &DecodeOptions {
+                policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect_err("zero max_input_bytes must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}
