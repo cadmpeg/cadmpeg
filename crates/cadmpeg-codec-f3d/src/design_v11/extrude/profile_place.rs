@@ -17,7 +17,7 @@ use cadmpeg_ir::transform::Transform;
 use super::super::body::Source;
 use super::super::read::{LimitReach, ProfileReach};
 use super::other_component::frame;
-use crate::design::decode::operands::limit_places::selects_profile;
+use crate::design::decode::operands::limit_places::{common_places, selects_profile};
 use crate::loss::F3dLossCode;
 use crate::xref::operation_pose::agree;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
@@ -47,7 +47,9 @@ pub(super) fn state(
     if stored.is_empty() || source.scope.extrude_cap_profile().is_some() {
         return;
     }
-    let common = common_places(stored, source);
+    let groups = source.read.groups(source.scope).iter();
+    let count = groups.filter(|group| selects_profile(group)).count();
+    let common = common_places(stored.iter()).filter(|_| stored.len() == count);
     if lacks_component(picks, source) {
         let covered = stored.iter().filter(|_| common.is_some());
         let covered = covered.collect::<Vec<_>>();
@@ -65,22 +67,6 @@ pub(super) fn state(
     if let Some(context) = place(&reach, (HOLDER, Placed::Profile), native_options, source) {
         reached(profile, &context);
     }
-}
-
-/// The places of the profile groups of an Extrude, where each group stores the
-/// same two.
-fn common_places<'p>(
-    stored: &'p [DesignProfilePlaces],
-    source: &Source<'_>,
-) -> Option<&'p DesignProfilePlaces> {
-    let groups = source.read.groups(source.scope).iter();
-    let count = groups.filter(|group| selects_profile(group)).count();
-    let (first, others) = stored.split_first()?;
-    let is_common = stored.len() == count
-        && others
-            .iter()
-            .all(|places| places.own == first.own && places.source == first.source);
-    is_common.then_some(first)
 }
 
 /// Whether the feature belongs to an archive member, and it or one of `picks`
