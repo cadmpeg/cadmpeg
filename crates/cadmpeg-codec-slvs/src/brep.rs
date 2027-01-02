@@ -4,10 +4,13 @@
 //! `Coedge`, `Edge`, `Vertex`, `Surface`, `Curve`, `Pcurve`).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::f64_from_index;
+use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::disjoint_set;
@@ -34,6 +37,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::CadIr;
 
 use crate::loss::SlvsLossCode;
@@ -272,9 +276,9 @@ impl VertexCluster {
     }
 
     fn intern(&mut self, pos: [f64; 3], ir: &mut CadIr) -> Result<VertexId, CodecError> {
-        for i in 0..self.positions.len() {
-            if dist3(self.positions[i], pos) <= self.tol {
-                if let Some(vid) = self.vertex_ids[i].clone() {
+        for (known_pos, vid_opt) in self.positions.iter().zip(self.vertex_ids.iter()) {
+            if dist3(*known_pos, pos) <= self.tol {
+                if let Some(vid) = vid_opt.clone() {
                     return Ok(vid);
                 }
             }
@@ -302,9 +306,11 @@ impl VertexCluster {
 /// B-rep topology and appends honest pending losses for any unsupported,
 /// malformed, or unattached records.
 pub(crate) fn lower_cached_brep(
+    ctx: &DecodeContext<'_>,
     parsed: &ParsedSlvs,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<BrepLoweringSummary, CodecError> {
     let mut summary = BrepLoweringSummary::default();
     if parsed.surfaces.is_empty() && parsed.curves.is_empty() {
@@ -361,10 +367,16 @@ pub(crate) fn lower_cached_brep(
     let mut global_max = [f64::NEG_INFINITY; 3];
     for (c, _) in lowered_curves.values() {
         for p in [c.p_start, c.p_end] {
-            for k in 0..3 {
-                global_min[k] = global_min[k].min(p[k]);
-                global_max[k] = global_max[k].max(p[k]);
-            }
+            global_min = [
+                global_min[0].min(p[0]),
+                global_min[1].min(p[1]),
+                global_min[2].min(p[2]),
+            ];
+            global_max = [
+                global_max[0].max(p[0]),
+                global_max[1].max(p[1]),
+                global_max[2].max(p[2]),
+            ];
         }
     }
     let global_diag = if global_min[0].is_finite() {
@@ -390,239 +402,271 @@ pub(crate) fn lower_cached_brep(
             }
         };
 
-        let surf_id = SurfaceId::mint(format!(
-            "slvs:geometry:surface#s{surf_handle:08x}_{surf_idx}"
-        ))
-        .map_err(|e| CodecError::Malformed(format!("invalid surface id: {e}")))?;
+        let surf_outcome = ctx.run_part(|| {
+            let surf_id = SurfaceId::mint(format!(
+                "slvs:geometry:surface#s{surf_handle:08x}_{surf_idx}"
+            ))
+            .map_err(|e| CodecError::Malformed(format!("invalid surface id: {e}")))?;
 
-        let loops = match build_surface_loops(&patch, &srec.trims, &lowered_curves) {
-            Ok(loops) => loops,
-            Err(reason) => {
-                // Skip pushing an unowned surface carrier; report trim pending honestly.
-                summary.pending_surfaces = summary
-                    .pending_surfaces
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::Malformed("surface counter overflow".to_owned()))?;
-                if pending_surface_reasons.len() < 4 {
-                    pending_surface_reasons.push(format!("surface {surf_handle:08x}: {reason}"));
+            let loops = match build_surface_loops(&patch, &srec.trims, &lowered_curves) {
+                Ok(loops) => loops,
+                Err(reason) => {
+                    return Ok(Err(format!("surface {surf_handle:08x}: {reason}")));
                 }
-                continue;
-            }
-        };
+            };
 
-        let Some((outer_idx, interior_uv)) = classify_loops(&loops) else {
-            summary.pending_surfaces = summary
-                .pending_surfaces
-                .checked_add(1)
-                .ok_or_else(|| CodecError::Malformed("surface counter overflow".to_owned()))?;
-            if pending_surface_reasons.len() < 4 {
-                pending_surface_reasons.push(format!(
+            let Some((outer_idx, interior_uv)) = classify_loops(&loops) else {
+                return Ok(Err(format!(
                     "surface {surf_handle:08x}: could not classify outer/inner trim loops"
-                ));
-            }
-            continue;
-        };
+                )));
+            };
 
-        let face_idx = face_metas.len();
-        let face_id = FaceId::mint(format!("slvs:geometry:face#f{surf_handle:08x}_{surf_idx}"))
-            .map_err(|e| CodecError::Malformed(format!("invalid face id: {e}")))?;
-        let shell_id = ShellId::mint(format!("slvs:geometry:shell#sh{surf_idx:06x}"))
-            .map_err(|e| CodecError::Malformed(format!("invalid shell id: {e}")))?;
-        let region_id = RegionId::mint(format!("slvs:geometry:region#r{surf_idx:06x}"))
-            .map_err(|e| CodecError::Malformed(format!("invalid region id: {e}")))?;
-        let body_id = BodyId::mint(format!("slvs:geometry:body#b{surf_idx:06x}"))
-            .map_err(|e| CodecError::Malformed(format!("invalid body id: {e}")))?;
+            let face_idx = face_metas.len();
+            let face_id = FaceId::mint(format!("slvs:geometry:face#f{surf_handle:08x}_{surf_idx}"))
+                .map_err(|e| CodecError::Malformed(format!("invalid face id: {e}")))?;
+            let shell_id = ShellId::mint(format!("slvs:geometry:shell#sh{surf_idx:06x}"))
+                .map_err(|e| CodecError::Malformed(format!("invalid shell id: {e}")))?;
+            let region_id = RegionId::mint(format!("slvs:geometry:region#r{surf_idx:06x}"))
+                .map_err(|e| CodecError::Malformed(format!("invalid region id: {e}")))?;
+            let body_id = BodyId::mint(format!("slvs:geometry:body#b{surf_idx:06x}"))
+                .map_err(|e| CodecError::Malformed(format!("invalid body id: {e}")))?;
 
-        let mut loop_ids = Vec::with_capacity(loops.len());
-        let mut outer_loop_id = None;
-        let mut inner_loop_ids = Vec::new();
+            let mut loop_ids = Vec::new();
+            let mut outer_loop_id = None;
+            let mut inner_loop_ids = Vec::new();
 
-        for (lp_idx, mut ploop) in loops.into_iter().enumerate() {
-            // Ensure outer loop is CCW (positive UV area) and inner hole loops are CW.
-            let is_outer = lp_idx == outer_idx;
-            if (is_outer && ploop.signed_area < 0.0) || (!is_outer && ploop.signed_area > 0.0) {
-                ploop.reverse();
-            }
+            for (lp_idx, mut ploop) in loops.into_iter().enumerate() {
+                // Ensure outer loop is CCW (positive UV area) and inner hole loops are CW.
+                let is_outer = lp_idx == outer_idx;
+                if (is_outer && ploop.signed_area < 0.0) || (!is_outer && ploop.signed_area > 0.0) {
+                    ploop.reverse();
+                }
 
-            let loop_id = LoopId::mint(format!("slvs:geometry:loop#l{next_loop_ord:06x}"))
-                .map_err(|e| CodecError::Malformed(format!("invalid loop id: {e}")))?;
-            next_loop_ord = next_loop_ord
-                .checked_add(1)
-                .ok_or_else(|| CodecError::Malformed("loop counter overflow".to_owned()))?;
+                let loop_id = LoopId::mint(format!("slvs:geometry:loop#l{next_loop_ord:06x}"))
+                    .map_err(|e| CodecError::Malformed(format!("invalid loop id: {e}")))?;
+                next_loop_ord = next_loop_ord
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("loop counter overflow".to_owned()))?;
 
-            let mut coedge_ids = Vec::with_capacity(ploop.segments.len());
-            for seg in ploop.segments {
-                let curve_info = &lowered_curves[&seg.curve_handle].0;
-                used_curve_handles.insert(seg.curve_handle);
+                let mut coedge_ids = Vec::new();
+                for seg in ploop.segments {
+                    let Some((curve_info, _)) = lowered_curves.get(&seg.curve_handle) else {
+                        return Ok(Err(format!(
+                            "surface {surf_handle:08x}: missing curve {:08x}",
+                            seg.curve_handle
+                        )));
+                    };
+                    used_curve_handles.insert(seg.curve_handle);
 
-                let edge_meta_idx = if seg.is_full_curve {
-                    if let Some(&existing_idx) = full_edge_map.get(&seg.curve_handle) {
-                        existing_idx
+                    let edge_meta_idx = if seg.is_full_curve {
+                        if let Some(&existing_idx) = full_edge_map.get(&seg.curve_handle) {
+                            existing_idx
+                        } else {
+                            let e_idx = create_edge(
+                                ir,
+                                &mut vertices,
+                                &EdgeCreateSpec {
+                                    curve_info,
+                                    t_range: seg.t_range,
+                                    p_start: curve_info.p_start,
+                                    p_end: curve_info.p_end,
+                                },
+                                &mut next_edge_ord,
+                                &mut edges_meta,
+                            )?;
+                            full_edge_map.insert(seg.curve_handle, e_idx);
+                            e_idx
+                        }
                     } else {
-                        let e_idx = create_edge(
+                        let (v_start_pos, v_end_pos) = if seg.sense == Sense::Forward {
+                            (seg.p_start, seg.p_end)
+                        } else {
+                            (seg.p_end, seg.p_start)
+                        };
+                        create_edge(
                             ir,
                             &mut vertices,
                             &EdgeCreateSpec {
                                 curve_info,
                                 t_range: seg.t_range,
-                                p_start: curve_info.p_start,
-                                p_end: curve_info.p_end,
+                                p_start: v_start_pos,
+                                p_end: v_end_pos,
                             },
                             &mut next_edge_ord,
                             &mut edges_meta,
-                        )?;
-                        full_edge_map.insert(seg.curve_handle, e_idx);
-                        e_idx
-                    }
-                } else {
-                    let (v_start_pos, v_end_pos) = if seg.sense == Sense::Forward {
-                        (seg.p_start, seg.p_end)
-                    } else {
-                        (seg.p_end, seg.p_start)
+                        )?
                     };
-                    create_edge(
-                        ir,
-                        &mut vertices,
-                        &EdgeCreateSpec {
-                            curve_info,
-                            t_range: seg.t_range,
-                            p_start: v_start_pos,
-                            p_end: v_end_pos,
+
+                    let edge_id = edges_meta
+                        .get(edge_meta_idx)
+                        .ok_or_else(|| {
+                            CodecError::Malformed("edge meta index out of range".to_owned())
+                        })?
+                        .edge_id
+                        .clone();
+                    let coedge_id =
+                        CoedgeId::mint(format!("slvs:geometry:coedge#c{next_coedge_ord:06x}"))
+                            .map_err(|e| {
+                                CodecError::Malformed(format!("invalid coedge id: {e}"))
+                            })?;
+                    next_coedge_ord = next_coedge_ord.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("coedge counter overflow".to_owned())
+                    })?;
+
+                    let pcurve_id =
+                        PcurveId::mint(format!("slvs:geometry:pcurve#p{next_pcurve_ord:06x}"))
+                            .map_err(|e| {
+                                CodecError::Malformed(format!("invalid pcurve id: {e}"))
+                            })?;
+                    next_pcurve_ord = next_pcurve_ord.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("pcurve counter overflow".to_owned())
+                    })?;
+
+                    let pcurve_nurbs = build_pcurve_nurbs(&seg.uv_samples)?;
+                    ir.geometry.pcurves.push(Pcurve {
+                        id: pcurve_id.clone(),
+                        geometry: PcurveGeometry::Nurbs {
+                            nurbs: pcurve_nurbs,
                         },
-                        &mut next_edge_ord,
-                        &mut edges_meta,
-                    )?
-                };
+                        metadata: PcurveMetadata::default(),
+                    });
+                    let pcurve_use = PcurveUse::over(pcurve_id, [0.0, 1.0], false)
+                        .map_err(|e| CodecError::Malformed(format!("invalid pcurve use: {e}")))?;
 
-                let edge_id = edges_meta[edge_meta_idx].edge_id.clone();
-                let coedge_id =
-                    CoedgeId::mint(format!("slvs:geometry:coedge#c{next_coedge_ord:06x}"))
-                        .map_err(|e| CodecError::Malformed(format!("invalid coedge id: {e}")))?;
-                next_coedge_ord = next_coedge_ord
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::Malformed("coedge counter overflow".to_owned()))?;
+                    ir.geometry.coedges.push(Coedge {
+                        pcurves: vec![pcurve_use],
+                        ..Coedge::new(
+                            coedge_id.clone(),
+                            loop_id.clone(),
+                            edge_id,
+                            coedge_id.clone(),
+                            seg.sense,
+                        )
+                    });
+                    if let Some(edge_meta) = edges_meta.get_mut(edge_meta_idx) {
+                        edge_meta.coedges.push((face_idx, coedge_id.clone()));
+                    }
+                    coedge_ids.push(coedge_id);
+                }
 
-                let pcurve_id =
-                    PcurveId::mint(format!("slvs:geometry:pcurve#p{next_pcurve_ord:06x}"))
-                        .map_err(|e| CodecError::Malformed(format!("invalid pcurve id: {e}")))?;
-                next_pcurve_ord = next_pcurve_ord
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::Malformed("pcurve counter overflow".to_owned()))?;
-
-                let pcurve_nurbs = build_pcurve_nurbs(&seg.uv_samples)?;
-                ir.geometry.pcurves.push(Pcurve {
-                    id: pcurve_id.clone(),
-                    geometry: PcurveGeometry::Nurbs {
-                        nurbs: pcurve_nurbs,
-                    },
-                    metadata: PcurveMetadata::default(),
+                let ring = LoopRing::new(coedge_ids, Vec::new())
+                    .map_err(|e| CodecError::Malformed(format!("invalid loop ring: {e}")))?;
+                ir.geometry.loops.push(Loop {
+                    id: loop_id.clone(),
+                    face: face_id.clone(),
+                    boundary: LoopBoundary::Ring(ring),
                 });
-                let pcurve_use = PcurveUse::over(pcurve_id, [0.0, 1.0], false)
-                    .map_err(|e| CodecError::Malformed(format!("invalid pcurve use: {e}")))?;
-
-                ir.geometry.coedges.push(Coedge {
-                    pcurves: vec![pcurve_use],
-                    ..Coedge::new(
-                        coedge_id.clone(),
-                        loop_id.clone(),
-                        edge_id,
-                        coedge_id.clone(),
-                        seg.sense,
-                    )
-                });
-                edges_meta[edge_meta_idx]
-                    .coedges
-                    .push((face_idx, coedge_id.clone()));
-                coedge_ids.push(coedge_id);
+                loop_ids.push(loop_id.clone());
+                if is_outer {
+                    outer_loop_id = Some(loop_id);
+                } else {
+                    inner_loop_ids.push(loop_id);
+                }
             }
 
-            let ring = LoopRing::new(coedge_ids, Vec::new())
-                .map_err(|e| CodecError::Malformed(format!("invalid loop ring: {e}")))?;
-            ir.geometry.loops.push(Loop {
-                id: loop_id.clone(),
-                face: face_id.clone(),
-                boundary: LoopBoundary::Ring(ring),
-            });
-            loop_ids.push(loop_id.clone());
-            if is_outer {
-                outer_loop_id = Some(loop_id);
-            } else {
-                inner_loop_ids.push(loop_id);
-            }
-        }
-
-        let Some(outer) = outer_loop_id else {
-            return Err(CodecError::Malformed("missing outer loop".to_owned()));
-        };
-
-        ir.geometry.surfaces.push(Surface::new(
-            surf_id.clone(),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs_surface)),
-        ));
-        ir.geometry.faces.push(Face {
-            name: srec.face_id.map(|fid| format!("face_{fid:08x}")),
-            ..Face::new(
-                face_id.clone(),
-                shell_id.clone(),
-                surf_id,
-                Sense::Forward,
-                FaceLoops::Classified {
-                    outer,
-                    inner: inner_loop_ids,
-                },
-            )
-        });
-        ir.geometry
-            .shells
-            .push(Shell::new(shell_id.clone(), region_id.clone()));
-        ir.geometry.regions.push(Region::new(
-            region_id.clone(),
-            body_id.clone(),
-            vec![shell_id.clone()],
-        ));
-        ir.geometry
-            .bodies
-            .push(Body::new(body_id.clone(), BodyKind::Sheet));
-
-        // Attach surface color as an AppearanceBinding on the face when specified.
-        if let Some(raw_color) = srec.color {
-            let rgb = raw_color & 0x00ff_ffff;
-            let app_id = if let Some(existing) = appearances_by_rgb.get(&rgb) {
-                existing.clone()
-            } else {
-                let id = AppearanceId::mint(format!("slvs:model:appearance#rgb{rgb:06x}"))
-                    .map_err(|e| CodecError::Malformed(format!("invalid appearance id: {e}")))?;
-                let r = u8::try_from(rgb & 0xff).unwrap_or(0);
-                let g = u8::try_from((rgb >> 8) & 0xff).unwrap_or(0);
-                let b = u8::try_from((rgb >> 16) & 0xff).unwrap_or(0);
-                ir.model.appearances.push(Appearance::of_color(
-                    id.clone(),
-                    "slvs_color",
-                    Color::from_rgba8(r, g, b, 255),
-                ));
-                appearances_by_rgb.insert(rgb, id.clone());
-                id
+            let Some(outer) = outer_loop_id else {
+                return Err(CodecError::Malformed("missing outer loop".to_owned()));
             };
-            let bind_id = AppearanceBindingId::mint(format!(
-                "slvs:model:binding#f{surf_handle:08x}_{surf_idx}"
-            ))
-            .map_err(|e| CodecError::Malformed(format!("invalid binding id: {e}")))?;
-            ir.model.appearance_bindings.push(AppearanceBinding::new(
-                bind_id,
-                AppearanceTarget::Face(face_id.clone()),
-                app_id,
-            ));
-        }
 
-        face_metas.push(FaceBuildMeta {
-            face_id,
-            body_id,
-            region_id,
-            shell_id,
-            loop_ids,
-            interior_uv,
-            patch,
-        });
+            ir.geometry.surfaces.push(Surface::new(
+                surf_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs_surface)),
+            ));
+            ir.geometry.faces.push(Face {
+                name: srec.face_id.map(|fid| format!("face_{fid:08x}")),
+                ..Face::new(
+                    face_id.clone(),
+                    shell_id.clone(),
+                    surf_id,
+                    Sense::Forward,
+                    FaceLoops::Classified {
+                        outer,
+                        inner: inner_loop_ids,
+                    },
+                )
+            });
+            ir.geometry
+                .shells
+                .push(Shell::new(shell_id.clone(), region_id.clone()));
+            ir.geometry.regions.push(Region::new(
+                region_id.clone(),
+                body_id.clone(),
+                vec![shell_id.clone()],
+            ));
+            ir.geometry
+                .bodies
+                .push(Body::new(body_id.clone(), BodyKind::Sheet));
+
+            // Attach surface color as an AppearanceBinding on the face when specified.
+            if let Some(raw_color) = srec.color {
+                let rgb = raw_color & 0x00ff_ffff;
+                let app_id = if let Some(existing) = appearances_by_rgb.get(&rgb) {
+                    existing.clone()
+                } else {
+                    let id = AppearanceId::mint(format!("slvs:model:appearance#rgb{rgb:06x}"))
+                        .map_err(|e| {
+                            CodecError::Malformed(format!("invalid appearance id: {e}"))
+                        })?;
+                    let r = u8::try_from(rgb & 0xff).unwrap_or(0);
+                    let g = u8::try_from((rgb >> 8) & 0xff).unwrap_or(0);
+                    let b = u8::try_from((rgb >> 16) & 0xff).unwrap_or(0);
+                    ir.model.appearances.push(Appearance::of_color(
+                        id.clone(),
+                        "slvs_color",
+                        Color::from_rgba8(r, g, b, 255),
+                    ));
+                    appearances_by_rgb.insert(rgb, id.clone());
+                    id
+                };
+                let bind_id = AppearanceBindingId::mint(format!(
+                    "slvs:model:binding#f{surf_handle:08x}_{surf_idx}"
+                ))
+                .map_err(|e| CodecError::Malformed(format!("invalid binding id: {e}")))?;
+                ir.model.appearance_bindings.push(AppearanceBinding::new(
+                    bind_id,
+                    AppearanceTarget::Face(face_id.clone()),
+                    app_id,
+                ));
+            }
+
+            face_metas.push(FaceBuildMeta {
+                face_id,
+                body_id,
+                region_id,
+                shell_id,
+                loop_ids,
+                interior_uv,
+                patch,
+            });
+            Ok(Ok(()))
+        })?;
+        match surf_outcome {
+            Ok(Ok(())) => {}
+            Ok(Err(reason)) => {
+                summary.pending_surfaces = summary
+                    .pending_surfaces
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("surface counter overflow".to_owned()))?;
+                if pending_surface_reasons.len() < 4 {
+                    pending_surface_reasons.push(reason);
+                }
+                continue;
+            }
+            Err(error) => {
+                summary.pending_surfaces = summary
+                    .pending_surfaces
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("surface counter overflow".to_owned()))?;
+                if pending_surface_reasons.len() < 4 {
+                    pending_surface_reasons.push(format!("surface {surf_handle:08x}: {error}"));
+                }
+                let part = Part::at("slvs", "surface", 0, &[], [ArenaClass::Model])
+                    .named(format!("s{surf_handle:08x}"))
+                    .digest_only();
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                continue;
+            }
+        }
         summary.lowered_surfaces = summary
             .lowered_surfaces
             .checked_add(1)
@@ -648,9 +692,8 @@ pub(crate) fn lower_cached_brep(
     let mut face_parent: Vec<usize> = (0..face_metas.len()).collect();
     let mut adj: BTreeMap<usize, Vec<(usize, CoedgeId, CoedgeId)>> = BTreeMap::new();
     for em in &edges_meta {
-        if em.coedges.len() == 2 {
-            let (f1, ref c1) = em.coedges[0];
-            let (f2, ref c2) = em.coedges[1];
+        if let [(f1, ref c1), (f2, ref c2)] = em.coedges.as_slice() {
+            let (f1, f2) = (*f1, *f2);
             if f1 != f2 {
                 disjoint_set::union(&mut face_parent, f1, f2);
                 adj.entry(f1)
@@ -674,20 +717,23 @@ pub(crate) fn lower_cached_brep(
     let mut dropped_shells: BTreeSet<ShellId> = BTreeSet::new();
 
     for member_indices in components.into_values() {
-        let canon_idx = member_indices[0];
-        let canon_body = face_metas[canon_idx].body_id.clone();
-        let canon_shell = face_metas[canon_idx].shell_id.clone();
+        let Some(&canon_idx) = member_indices.first() else {
+            continue;
+        };
+        let Some(canon_meta) = face_metas.get(canon_idx) else {
+            continue;
+        };
+        let canon_body = canon_meta.body_id.clone();
+        let canon_shell = canon_meta.shell_id.clone();
         for &idx in &member_indices {
             if idx != canon_idx {
-                dropped_bodies.insert(face_metas[idx].body_id.clone());
-                dropped_regions.insert(face_metas[idx].region_id.clone());
-                dropped_shells.insert(face_metas[idx].shell_id.clone());
-                if let Some(face) = ir
-                    .geometry
-                    .faces
-                    .iter_mut()
-                    .find(|f| f.id == face_metas[idx].face_id)
-                {
+                let Some(meta) = face_metas.get(idx) else {
+                    continue;
+                };
+                dropped_bodies.insert(meta.body_id.clone());
+                dropped_regions.insert(meta.region_id.clone());
+                dropped_shells.insert(meta.shell_id.clone());
+                if let Some(face) = ir.geometry.faces.iter_mut().find(|f| f.id == meta.face_id) {
                     face.shell = canon_shell.clone();
                 }
             }
@@ -722,13 +768,18 @@ pub(crate) fn lower_cached_brep(
         if orientable {
             for (&f_idx, &should_flip) in member_indices.iter().zip(&flips.flipped) {
                 if should_flip {
-                    flip_face_orientation(ir, &face_metas[f_idx].face_id);
+                    if let Some(meta) = face_metas.get(f_idx) {
+                        flip_face_orientation(ir, &meta.face_id);
+                    }
                 }
             }
 
             let mut edge_uses: BTreeMap<EdgeId, Vec<Sense>> = BTreeMap::new();
             for &f_idx in &member_indices {
-                for lp_id in &face_metas[f_idx].loop_ids {
+                let Some(meta) = face_metas.get(f_idx) else {
+                    continue;
+                };
+                for lp_id in &meta.loop_ids {
                     if let Some(lp) = ir.geometry.loops.iter().find(|l| &l.id == lp_id) {
                         for cid in lp.coedges() {
                             if let Some(co) = ir.geometry.coedges.iter().find(|c| &c.id == cid) {
@@ -741,7 +792,7 @@ pub(crate) fn lower_cached_brep(
             let closed_manifold = !edge_uses.is_empty()
                 && edge_uses
                     .values()
-                    .all(|senses| senses.len() == 2 && senses[0] != senses[1]);
+                    .all(|senses| matches!(senses.as_slice(), [s0, s1] if s0 != s1));
 
             if closed_manifold {
                 if let Some(vol) = compute_shell_signed_volume(
@@ -754,7 +805,9 @@ pub(crate) fn lower_cached_brep(
                     if vol.abs() > MIN_SOLID_VOLUME {
                         if vol < 0.0 {
                             for &f_idx in &member_indices {
-                                flip_face_orientation(ir, &face_metas[f_idx].face_id);
+                                if let Some(meta) = face_metas.get(f_idx) {
+                                    flip_face_orientation(ir, &meta.face_id);
+                                }
                             }
                         }
                         if let Some(body) =
@@ -903,26 +956,29 @@ fn lower_curve_record(idx: usize, rec: &CurveRecord) -> Result<(LoweredCurve, Cu
                 rec.ctrls.len()
             ));
         }
-        let mut slots: Vec<Option<([f64; 3], f64)>> = Vec::with_capacity(expected);
+        let mut slots: Vec<Option<([f64; 3], f64)>> = Vec::new();
         for _ in 0..expected {
             slots.push(None);
         }
         for ctrl in &rec.ctrls {
             let ci = usize::try_from(ctrl.i)
                 .map_err(|_| format!("curve {handle:08x} CCtrl index overflow"))?;
-            if ci >= expected || slots[ci].is_some() {
+            let Some(slot) = slots.get_mut(ci) else {
+                return Err(format!("curve {handle:08x} invalid CCtrl index {}", ctrl.i));
+            };
+            if slot.is_some() {
                 return Err(format!(
-                    "curve {handle:08x} invalid or duplicate CCtrl index {}",
+                    "curve {handle:08x} duplicate CCtrl index {}",
                     ctrl.i
                 ));
             }
             if ctrl.weight <= 0.0 || !ctrl.weight.is_finite() {
                 return Err(format!("curve {handle:08x} non-positive weight"));
             }
-            slots[ci] = Some((ctrl.pos, ctrl.weight));
+            *slot = Some((ctrl.pos, ctrl.weight));
         }
-        let mut positions = Vec::with_capacity(expected);
-        let mut weights = Vec::with_capacity(expected);
+        let mut positions = Vec::new();
+        let mut weights = Vec::new();
         let mut all_unit = true;
         for slot in slots {
             let (p, w) = slot.ok_or_else(|| format!("curve {handle:08x} missing CCtrl index"))?;
@@ -942,7 +998,9 @@ fn lower_curve_record(idx: usize, rec: &CurveRecord) -> Result<(LoweredCurve, Cu
             .map_err(|e| format!("curve {handle:08x} invalid poles: {e}"))?;
         let nurbs = NurbsCurve::new(degree, knots, poles, false)
             .map_err(|e| format!("curve {handle:08x} invalid NURBS: {e}"))?;
-        let p_start = positions[0];
+        let p_start = *positions
+            .first()
+            .ok_or_else(|| format!("curve {handle:08x} has no control points"))?;
         let p_end = *positions
             .last()
             .ok_or_else(|| format!("curve {handle:08x} has no control points"))?;
@@ -985,7 +1043,9 @@ fn lower_curve_record(idx: usize, rec: &CurveRecord) -> Result<(LoweredCurve, Cu
             0.0,
         )
         .map_err(|e| format!("curve {handle:08x} invalid polyline: {e}"))?;
-        let p_start = pts[0];
+        let p_start = *pts
+            .first()
+            .ok_or_else(|| format!("curve {handle:08x} has no polyline points"))?;
         let p_end = *pts
             .last()
             .ok_or_else(|| format!("curve {handle:08x} has no polyline points"))?;
@@ -1049,9 +1109,9 @@ fn lower_surface_patch(
         ));
     }
 
-    let mut grid: Vec<Vec<CtrlSlot>> = Vec::with_capacity(nu);
+    let mut grid: Vec<Vec<CtrlSlot>> = Vec::new();
     for _ in 0..nu {
-        let mut row = Vec::with_capacity(nv);
+        let mut row = Vec::new();
         for _ in 0..nv {
             row.push(None);
         }
@@ -1062,37 +1122,41 @@ fn lower_surface_patch(
             .map_err(|_| format!("surface {handle:08x} SCtrl i overflow"))?;
         let j = usize::try_from(ctrl.j)
             .map_err(|_| format!("surface {handle:08x} SCtrl j overflow"))?;
-        if i >= nu || j >= nv || grid[i][j].is_some() {
+        let Some(slot) = grid.get_mut(i).and_then(|r| r.get_mut(j)) else {
             return Err(format!(
-                "surface {handle:08x} invalid or duplicate SCtrl ({}, {})",
+                "surface {handle:08x} invalid SCtrl ({}, {})",
+                ctrl.i, ctrl.j
+            ));
+        };
+        if slot.is_some() {
+            return Err(format!(
+                "surface {handle:08x} duplicate SCtrl ({}, {})",
                 ctrl.i, ctrl.j
             ));
         }
         if ctrl.weight <= 0.0 || !ctrl.weight.is_finite() {
             return Err(format!("surface {handle:08x} non-positive weight"));
         }
-        grid[i][j] = Some((ctrl.pos, ctrl.weight));
+        *slot = Some((ctrl.pos, ctrl.weight));
     }
 
-    let mut positions = Vec::with_capacity(nu);
-    let mut point_grid = Vec::with_capacity(nu);
-    let mut weights = Vec::with_capacity(nu);
+    let mut positions = Vec::new();
+    let mut point_grid = Vec::new();
+    let mut weights = Vec::new();
     let mut all_unit = true;
     let mut bmin = [f64::INFINITY; 3];
     let mut bmax = [f64::NEG_INFINITY; 3];
     for row in grid {
-        let mut p_row = Vec::with_capacity(nv);
-        let mut pt_row = Vec::with_capacity(nv);
-        let mut w_row = Vec::with_capacity(nv);
+        let mut p_row = Vec::new();
+        let mut pt_row = Vec::new();
+        let mut w_row = Vec::new();
         for slot in row {
             let (p, w) = slot.ok_or_else(|| format!("surface {handle:08x} missing SCtrl entry"))?;
             if (w - 1.0).abs() > UNIT_WEIGHT_TOL {
                 all_unit = false;
             }
-            for k in 0..3 {
-                bmin[k] = bmin[k].min(p[k]);
-                bmax[k] = bmax[k].max(p[k]);
-            }
+            bmin = [bmin[0].min(p[0]), bmin[1].min(p[1]), bmin[2].min(p[2])];
+            bmax = [bmax[0].max(p[0]), bmax[1].max(p[1]), bmax[2].max(p[2])];
             p_row.push(p);
             pt_row.push(Point3::new(p[0], p[1], p[2]));
             w_row.push(w);
@@ -1135,7 +1199,7 @@ fn build_surface_loops(
         return Err("no TrimBy loop segments".to_owned());
     }
     let tol_3d = (1.0e-3 * patch.bbox_diag).max(1.0e-4);
-    let mut segs = Vec::with_capacity(trims.len());
+    let mut segs = Vec::new();
 
     for trim in trims {
         let curve = &curves
@@ -1207,7 +1271,7 @@ fn build_surface_loops(
 
         let [t_lo, t_hi] = t_range;
         let denom = f64_from_index(CURVE_SAMPLE_STEPS).unwrap_or(1.0);
-        let mut uv_samples = Vec::with_capacity(CURVE_SAMPLE_STEPS.checked_add(1).unwrap_or(9));
+        let mut uv_samples = Vec::new();
         let mut seed = None;
         for step in 0..=CURVE_SAMPLE_STEPS {
             let u = f64_from_index(step).unwrap_or(0.0) / denom;
@@ -1303,21 +1367,29 @@ fn build_surface_loops(
             let next_i = i
                 .checked_add(1)
                 .map_or(0, |v| if v == chain.len() { 0 } else { v });
-            let seg_end_uv = *chain[i]
+            let Some(seg_i) = chain.get(i) else {
+                return Err("trim loop index out of range".to_owned());
+            };
+            let Some(seg_next) = chain.get(next_i) else {
+                return Err("trim loop next index out of range".to_owned());
+            };
+            let seg_end_uv = *seg_i
                 .uv_samples
                 .last()
                 .ok_or_else(|| "empty trim uv samples".to_owned())?;
-            let next_start_uv = *chain[next_i]
+            let next_start_uv = *seg_next
                 .uv_samples
                 .first()
                 .ok_or_else(|| "empty trim uv samples".to_owned())?;
             if uv_dist(seg_end_uv, next_start_uv) > 1.0e-2 {
                 return Err("TrimBy loop is discontinuous in UV space".to_owned());
             }
-            let sample_count = chain[i].uv_samples.len();
+            let sample_count = seg_i.uv_samples.len();
             if let Some(prefix_len) = sample_count.checked_sub(1) {
                 if prefix_len > 0 {
-                    uv_polygon.extend_from_slice(&chain[i].uv_samples[..prefix_len]);
+                    if let Some(prefix) = seg_i.uv_samples.get(..prefix_len) {
+                        uv_polygon.extend_from_slice(prefix);
+                    }
                 }
             }
         }
@@ -1340,7 +1412,7 @@ fn classify_loops(loops: &[PreparedLoop]) -> Option<(usize, [f64; 2])> {
         return None;
     }
     let mut outer_idx = 0usize;
-    let mut max_area = loops[0].signed_area.abs();
+    let mut max_area = loops.first()?.signed_area.abs();
     for (i, lp) in loops.iter().enumerate().skip(1) {
         let a = lp.signed_area.abs();
         if a > max_area {
@@ -1357,7 +1429,7 @@ fn classify_loops(loops: &[PreparedLoop]) -> Option<(usize, [f64; 2])> {
             return None;
         }
     }
-    let interior = mean_uv(&loops[outer_idx].uv_polygon);
+    let interior = mean_uv(&loops.get(outer_idx)?.uv_polygon);
     Some((outer_idx, interior))
 }
 
@@ -1367,7 +1439,9 @@ fn build_pcurve_nurbs(uv_samples: &[[f64; 2]]) -> Result<PcurveNurbs, CodecError
             "pcurve requires at least two UV samples".to_owned(),
         ));
     }
-    let first = uv_samples[0];
+    let first = *uv_samples.first().ok_or_else(|| {
+        CodecError::Malformed("pcurve requires at least two UV samples".to_owned())
+    })?;
     let last = *uv_samples.last().ok_or_else(|| {
         CodecError::Malformed("pcurve requires at least two UV samples".to_owned())
     })?;
@@ -1384,14 +1458,14 @@ fn build_pcurve_nurbs(uv_samples: &[[f64; 2]]) -> Result<PcurveNurbs, CodecError
     } else {
         let n = uv_samples.len();
         let denom = f64_from_index(n.checked_sub(1).unwrap_or(1)).unwrap_or(1.0);
-        let mut pts = Vec::with_capacity(n);
+        let mut pts = Vec::new();
         for &[u, v] in uv_samples {
             pts.push(
                 FinitePoint2::new(Point2::new(u, v))
                     .ok_or_else(|| CodecError::Malformed("non-finite pcurve point".to_owned()))?,
             );
         }
-        let mut knots = Vec::with_capacity(n.checked_add(2).unwrap_or(n));
+        let mut knots = Vec::new();
         knots.push(0.0);
         for i in 0..n {
             knots.push(f64_from_index(i).unwrap_or(0.0) / denom);
@@ -1457,10 +1531,10 @@ fn compute_shell_signed_volume(
         .collect();
     let mut volume = ShellVolume::default();
     for &f_idx in member_indices {
-        let fm = &face_metas[f_idx];
+        let fm = face_metas.get(f_idx)?;
         let (inside_arr, _, _) = fm.patch.eval(fm.interior_uv[0], fm.interior_uv[1]);
         let inside = Point3::new(inside_arr[0], inside_arr[1], inside_arr[2]);
-        let mut rings = Vec::with_capacity(fm.loop_ids.len());
+        let mut rings = Vec::new();
         for lp_id in &fm.loop_ids {
             let lp = ir.geometry.loops.iter().find(|l| &l.id == lp_id)?;
             let mut ring_pts = Vec::new();
@@ -1499,9 +1573,13 @@ fn flip_sense(sense: Sense) -> Sense {
 }
 
 fn clamped_bezier_knots(ctrl_count: usize) -> Vec<f64> {
-    let mut knots = Vec::with_capacity(ctrl_count.checked_mul(2).unwrap_or(ctrl_count));
-    knots.extend(std::iter::repeat_n(0.0, ctrl_count));
-    knots.extend(std::iter::repeat_n(1.0, ctrl_count));
+    let mut knots = Vec::new();
+    for _ in 0..ctrl_count {
+        knots.push(0.0);
+    }
+    for _ in 0..ctrl_count {
+        knots.push(1.0);
+    }
     knots
 }
 
@@ -1531,33 +1609,41 @@ fn bernstein_deriv(deg: usize, i: usize, t: f64) -> f64 {
 fn eval_bezier_curve(degree: usize, positions: &[[f64; 3]], weights: &[f64], t: f64) -> [f64; 3] {
     let mut num = [0.0; 3];
     let mut den = 0.0;
-    for i in 0..=degree {
-        let bw = bernstein(degree, i, t) * weights[i];
-        num[0] += bw * positions[i][0];
-        num[1] += bw * positions[i][1];
-        num[2] += bw * positions[i][2];
+    let count = degree.checked_add(1).unwrap_or(degree);
+    for (i, (pos, &weight)) in positions
+        .iter()
+        .zip(weights.iter())
+        .enumerate()
+        .take(count)
+    {
+        let bw = bernstein(degree, i, t) * weight;
+        num[0] += bw * pos[0];
+        num[1] += bw * pos[1];
+        num[2] += bw * pos[2];
         den += bw;
     }
     if den.abs() <= 1.0e-15 {
-        positions[0]
+        positions.first().copied().unwrap_or([0.0; 3])
     } else {
         [num[0] / den, num[1] / den, num[2] / den]
     }
 }
 
 fn eval_polyline(points: &[[f64; 3]], param: f64) -> [f64; 3] {
-    let count = points.len();
-    if count == 0 {
-        return [0.0; 3];
-    }
-    let Some(last_idx) = count.checked_sub(1) else {
+    let Some(first) = points.first().copied() else {
         return [0.0; 3];
     };
+    let Some(last) = points.last().copied() else {
+        return first;
+    };
+    let Some(last_idx) = points.len().checked_sub(1) else {
+        return first;
+    };
     if last_idx == 0 || param <= 0.0 {
-        return points[0];
+        return first;
     }
     if param >= 1.0 {
-        return points[last_idx];
+        return last;
     }
     let seg_f = param * f64_from_index(last_idx).unwrap_or(1.0);
     let mut idx = 0usize;
@@ -1570,8 +1656,11 @@ fn eval_polyline(points: &[[f64; 3]], param: f64) -> [f64; 3] {
     }
     let i_f = f64_from_index(idx).unwrap_or(0.0);
     let alpha = (seg_f - i_f).clamp(0.0, 1.0);
-    let start_pt = points[idx];
-    let end_pt = points[idx.checked_add(1).unwrap_or(last_idx).min(last_idx)];
+    let start_pt = points.get(idx).copied().unwrap_or(first);
+    let end_pt = points
+        .get(idx.checked_add(1).unwrap_or(last_idx).min(last_idx))
+        .copied()
+        .unwrap_or(last);
     [
         start_pt[0] + alpha * (end_pt[0] - start_pt[0]),
         start_pt[1] + alpha * (end_pt[1] - start_pt[1]),
@@ -1624,26 +1713,38 @@ fn eval_bezier_surface_with_partials(
     for i in 0..=deg_m {
         let bu = bernstein(deg_m, i, u);
         let dbu = bernstein_deriv(deg_m, i, u);
+        let (Some(p_row), Some(w_row)) = (positions.get(i), weights.get(i)) else {
+            continue;
+        };
         for j in 0..=deg_n {
             let bv = bernstein(deg_n, j, v);
             let dbv = bernstein_deriv(deg_n, j, v);
-            let w = weights[i][j];
-            let p = positions[i][j];
+            let (Some(&p), Some(&w)) = (p_row.get(j), w_row.get(j)) else {
+                continue;
+            };
             let bw = bu * bv * w;
             let bw_u = dbu * bv * w;
             let bw_v = bu * dbv * w;
-            for k in 0..3 {
-                num[k] += bw * p[k];
-                dnum_u[k] += bw_u * p[k];
-                dnum_v[k] += bw_v * p[k];
-            }
+            num[0] += bw * p[0];
+            num[1] += bw * p[1];
+            num[2] += bw * p[2];
+            dnum_u[0] += bw_u * p[0];
+            dnum_u[1] += bw_u * p[1];
+            dnum_u[2] += bw_u * p[2];
+            dnum_v[0] += bw_v * p[0];
+            dnum_v[1] += bw_v * p[1];
+            dnum_v[2] += bw_v * p[2];
             den += bw;
             dden_u += bw_u;
             dden_v += bw_v;
         }
     }
     if den.abs() <= 1.0e-15 {
-        return (positions[0][0], [0.0; 3], [0.0; 3]);
+        let fallback = positions
+            .first()
+            .and_then(|row| row.first().copied())
+            .unwrap_or([0.0; 3]);
+        return (fallback, [0.0; 3], [0.0; 3]);
     }
     let pt = [num[0] / den, num[1] / den, num[2] / den];
     let du = [
@@ -1667,7 +1768,9 @@ fn signed_polygon_area_uv(poly: &[[f64; 2]]) -> f64 {
     let mut sum = 0.0;
     for i in 0..n {
         let next = i.checked_add(1).map_or(0, |v| if v == n { 0 } else { v });
-        sum += poly[i][0] * poly[next][1] - poly[next][0] * poly[i][1];
+        if let (Some(&[xi, yi]), Some(&[xn, yn])) = (poly.get(i), poly.get(next)) {
+            sum += xi * yn - xn * yi;
+        }
     }
     0.5 * sum
 }
@@ -1683,8 +1786,9 @@ fn point_in_polygon_uv(pt: [f64; 2], poly: &[[f64; 2]]) -> bool {
         return false;
     };
     for i in 0..n {
-        let [xi, yi] = poly[i];
-        let [xj, yj] = poly[prev];
+        let (Some(&[xi, yi]), Some(&[xj, yj])) = (poly.get(i), poly.get(prev)) else {
+            return false;
+        };
         if (yi > py) != (yj > py) {
             let denom = yj - yi;
             if denom.abs() > 0.0 && px < (xj - xi) * (py - yi) / denom + xi {
