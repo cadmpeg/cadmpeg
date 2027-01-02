@@ -10,7 +10,7 @@ use crate::geometry::{
 };
 use crate::math::Point3;
 use crate::scalar::{FinitePoint3, UnitVector3};
-use crate::topology::{Edge, Face};
+use crate::topology::{Edge, Face, Sense};
 
 impl Witness {
     /// The witness of `edge` on `curve`, with the positions of its two
