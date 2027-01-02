@@ -187,7 +187,9 @@ impl<'a> AllocationJournal<'a> {
         // Without addresses, only an encoding that counts records names one.
         let value = usize::try_from(reference.value).ok()?;
         let target = match reference.encoding {
-            AllocationReferenceEncoding::BackwardDistance => origin.checked_sub(value)?,
+            AllocationReferenceEncoding::BackwardDistance if value != 0 => {
+                origin.checked_sub(value)?
+            }
             AllocationReferenceEncoding::OwnedChild => origin.checked_add(1)?.checked_add(value)?,
             _ => return None,
         };

@@ -128,6 +128,7 @@ pub(super) fn derive(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
+    refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<CatiaConsolidatedA5Chart>, CodecError> {
     let by_position = records
         .iter()
@@ -140,7 +141,9 @@ pub(super) fn derive(
         .map(|record| ((record.source_index(), record.source_range().start), record))
         .collect::<HashMap<_, _>>();
     let mut result = Vec::new();
-    for chart in a5_chart_boundaries(bytes, records).0 {
+    let (charts, unread) = a5_chart_boundaries(bytes, records);
+    refusal.push_a5_charts_unread(unread.len());
+    for chart in charts {
         let carrier = by_position
             .get(&(chart.source_index, chart.source_offset))
             .ok_or_else(|| CodecError::malformed("chart carrier has no source frame"))?;

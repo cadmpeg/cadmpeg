@@ -570,24 +570,20 @@ impl Allocations {
         reference: AllocationReference,
         end_anchored: bool,
     ) -> Option<usize> {
-        let value = usize::try_from(reference.value).ok()?;
-        let slot = match reference.encoding {
+        let own = u64::try_from(self.after(index)).ok()?;
+        let target = usize::try_from(reference.target_address(own)?).ok()?;
+        match reference.encoding {
+            // An owned child is named by the address where it starts.
             AllocationReferenceEncoding::OwnedChild
             | AllocationReferenceEncoding::TaggedU8
             | AllocationReferenceEncoding::TaggedU16
-            | AllocationReferenceEncoding::TaggedU24 => self.after(index).checked_add(value)?,
-            AllocationReferenceEncoding::BackwardDistance
-            | AllocationReferenceEncoding::WidthCoded
-                if value != 0 =>
+            | AllocationReferenceEncoding::TaggedU24
+                if !end_anchored =>
             {
-                return self.backward_target(index, value);
+                self.starts.binary_search(&target.checked_sub(1)?).ok()
             }
-            _ => return None,
-        };
-        if end_anchored {
-            return self.ending_before(slot.checked_add(1)?);
+            _ => self.ending_before(target),
         }
-        self.starts.binary_search(&slot).ok()
     }
 
     fn resolve_or_end(
@@ -665,11 +661,6 @@ impl Allocations {
                 reading.end.map(offset),
             );
         }
-    }
-
-    fn backward_target(&self, index: usize, distance: usize) -> Option<usize> {
-        let end = self.after(index).checked_sub(distance)?;
-        self.ending_before(end)
     }
 
     fn ending_before(&self, end: usize) -> Option<usize> {

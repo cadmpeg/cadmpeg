@@ -1914,16 +1914,17 @@ impl E5MemberPlanner<'_, '_> {
             (lift_range, lift_endpoints),
             refusal,
         )?;
-        if let (Some((curve, curve_range)), true) = (&lifted_curve, lift_reversed) {
-            let record = format!(
-                "e5 boundary curve of loop record {} member {index}",
-                loop_.record_id
-            );
-            let [lower, upper] = ordered_range(*curve_range);
-            lifted_curve =
-                crate::nurbs::curve_from_to(curve.clone(), [upper, lower], refusal, &record);
-            if lifted_curve.is_none() {
-                return Ok(None);
+        if lift_reversed {
+            if let Some((curve, curve_range)) = lifted_curve.take() {
+                let record = format!(
+                    "e5 boundary curve of loop record {} member {index}",
+                    loop_.record_id
+                );
+                let [lower, upper] = ordered_range(curve_range);
+                lifted_curve = crate::nurbs::curve_from_to(curve, [upper, lower], refusal, &record);
+                if lifted_curve.is_none() {
+                    return Ok(None);
+                }
             }
         }
         if support.is_intersection() {

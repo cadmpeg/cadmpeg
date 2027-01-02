@@ -48,7 +48,7 @@ use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::owner_closure::{counted_face_references, surface_carrier};
 use crate::families::consolidated::plane_record::plane_record;
 use crate::families::knot_lane::{
-    limit_ordinals, surface_limits_resolve, swept_limits, HeaderWidth, KnotLane, SplineAxis,
+    limit_ordinals, surface_limits_resolve, swept_span, HeaderWidth, KnotLane, SplineAxis,
 };
 use crate::families::offset_record::{OffsetRecord, OffsetScalars};
 use crate::families::revolution_record::{is_turn, RevolutionRecord, SpatialCircle};
@@ -727,9 +727,6 @@ pub(in crate::families::freeform) struct WrapperLookup<'a> {
     /// Returns the immediately preceding record when `reference` is backward
     /// distance 1 and physically contiguous with the wrapper record.
     pub(super) prev_contiguous: &'a dyn Fn(AllocationReference) -> Option<&'a ConsolidatedRecord>,
-    /// Whether the contiguous `0x37` `0x88` branch accepts a mapped `A:0x32`
-    /// carrier without the `+2` extended sheet trailer.
-    pub(super) allow_unextended_mapped: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -783,6 +780,23 @@ pub(in crate::families::freeform) enum SurfaceWrapper {
 }
 
 impl SurfaceWrapper {
+    /// State what the reading of the wrapper at `source_offset` infers.
+    pub(in crate::families::freeform) fn note_reading(
+        self,
+        source_offset: usize,
+        refusal: &mut crate::nurbs::LaneRefusals,
+    ) {
+        match self {
+            Self::MappedRolling {
+                referenced: true, ..
+            } => refusal.push_referenced_rolling_construction(source_offset),
+            Self::UnverifiedFirstRef { class, .. } => {
+                refusal.push_surface_wrapper_assumed(source_offset, class);
+            }
+            _ => {}
+        }
+    }
+
     pub(in crate::families::freeform) fn first_ref(self) -> AllocationReference {
         match self {
             Self::Alias(target)
@@ -1106,7 +1120,7 @@ fn mapped_prev_a32(
     )?;
     let valid = match jet.extended_v_end {
         Some(extended) => extended == jet.chart_v_end,
-        None => lookup.allow_unextended_mapped && jet.has_scalar_map,
+        None => jet.has_scalar_map,
     };
     valid.then_some(jet)
 }
@@ -1344,13 +1358,10 @@ pub(super) fn unwrap_surface_alias_record<'a>(
                     sources,
                     resolve: &resolve,
                     prev_contiguous: &prev_contiguous,
-                    allow_unextended_mapped: true,
                 };
                 let wrapper = parse_surface_wrapper(carrier.class(), &payload, &lookup)?;
-                if let SurfaceWrapper::UnverifiedFirstRef { class, .. } = wrapper {
-                    if let Some(refusal) = refusal.as_deref_mut() {
-                        refusal.push_surface_wrapper_assumed(carrier.byte_offset(), class);
-                    }
+                if let Some(refusal) = refusal.as_deref_mut() {
+                    wrapper.note_reading(carrier.byte_offset(), refusal);
                 }
                 wrapper.first_ref()
             }
@@ -1551,7 +1562,7 @@ impl StatedCarriers<'_> {
     }
 }
 
-type SweptProfile<'a> = (usize, &'a ConsolidatedRecord, Option<[f64; 2]>);
+type SweptProfile<'a> = (usize, &'a ConsolidatedRecord, [f64; 2]);
 
 pub(super) struct CarrierResolver<'a> {
     ctx: &'a DecodeContext<'a>,
@@ -2035,7 +2046,7 @@ impl<'a> CarrierResolver<'a> {
             return Ok(None);
         };
         let Some((curve_index, curve_record, v_range)) = self.swept_profile(
-            carrier_index,
+            (carrier_index, carrier.byte_offset()),
             directrix_ref,
             (ordinals, [v_lim0, v_lim1]),
             chart,
@@ -2083,7 +2094,7 @@ impl<'a> CarrierResolver<'a> {
     /// two curves with the same points, and its target gives the parameter.
     fn swept_profile(
         &self,
-        carrier_index: usize,
+        (carrier_index, owner): (usize, usize),
         profile: AllocationReference,
         (ordinals, offsets): ([u32; 2], [f64; 2]),
         chart: Option<&LoopChart>,
@@ -2099,7 +2110,6 @@ impl<'a> CarrierResolver<'a> {
         let Some((mut index, mut record)) = resolve(carrier_index, profile) else {
             return Ok(None);
         };
-        let mut wrapped = false;
         let mut stated = None;
         let mut sampled = None;
         for _ in 0..MAX_CARRIER_DEPTH {
@@ -2129,7 +2139,6 @@ impl<'a> CarrierResolver<'a> {
                         Parsed24Range::Absent => {}
                         Parsed24Range::Invalid => return Ok(None),
                     }
-                    wrapped = true;
                 }
                 (Some(0x82), 0x25) => {
                     if crate::families::consolidated::records::class25::parse(&payload).is_none() {
@@ -2159,18 +2168,14 @@ impl<'a> CarrierResolver<'a> {
                 .and_then(|payload| KnotLane::read_curve(&payload, class)),
             _ => None,
         };
-        let limits = swept_limits(lane.as_ref(), ordinals, offsets).map(|[lower, upper]| {
-            // A curve without knots covers the limits and the wrapper range.
-            let limits = match (&lane, stated) {
-                (None, Some([start, end])) => [lower.min(start), upper.max(end)],
-                _ => [lower, upper],
-            };
-            extended(chart, 0, limits, lane.as_ref())
-        });
-        let range = limits.or(stated);
-        if range.is_none() && !wrapped {
-            return Ok(None);
+        let limits = swept_span(lane.as_ref(), ordinals, offsets, stated)
+            .map(|limits| extended(chart, 0, limits, lane.as_ref()));
+        if limits.is_none() {
+            refusal.push_profile_limit_ordinals_unread(owner, stated.is_some());
         }
+        let Some(range) = limits.or(stated) else {
+            return Ok(None);
+        };
         if let Some(map) = sampled {
             refusal.push_sampled_map_profile(map);
         }
@@ -2192,14 +2197,7 @@ impl<'a> CarrierResolver<'a> {
         else {
             return Ok(None);
         };
-        if payload.first() != Some(&0x82) {
-            return Ok(None);
-        }
-        let mut at = 1;
-        let Some(guide_ref) = allocation_reference(&payload, &mut at) else {
-            return Ok(None);
-        };
-        let Some(profile_ref) = allocation_reference(&payload, &mut at) else {
+        let Some([guide_ref, profile_ref]) = ruled_record(&payload) else {
             return Ok(None);
         };
         let Some(carrier_index) = self
@@ -2214,13 +2212,6 @@ impl<'a> CarrierResolver<'a> {
         if self
             .journal
             .resolve_reference(carrier_index, profile_ref)
-            .is_none()
-        {
-            return Ok(None);
-        }
-        if payload
-            .get(at..)
-            .and_then(ruled_rulings_are_valid)
             .is_none()
         {
             return Ok(None);
@@ -2276,7 +2267,7 @@ impl<'a> CarrierResolver<'a> {
             .find(admitted)
             .unwrap_or(ang_bounds);
         let Some((profile_index, profile_record, prof_bounds)) = self.swept_profile(
-            carrier_index,
+            (carrier_index, carrier.byte_offset()),
             profile,
             (record.ordinals, record.profile_bounds),
             chart,
@@ -2713,6 +2704,18 @@ pub(super) fn surface_between(
         false,
     )
     .ok()
+}
+
+/// The guide and profile references of a class-`40` ruled record.
+pub(super) fn ruled_record(payload: &[u8]) -> Option<[AllocationReference; 2]> {
+    if payload.first() != Some(&0x82) {
+        return None;
+    }
+    let mut at = 1;
+    let guide = allocation_reference(payload, &mut at)?;
+    let profile = allocation_reference(payload, &mut at)?;
+    ruled_rulings_are_valid(payload.get(at..)?)?;
+    Some([guide, profile])
 }
 
 /// Check the control lanes that follow the two references of a class-`40`

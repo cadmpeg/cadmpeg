@@ -29,21 +29,21 @@ pub(super) fn bind_counted_owner_surfaces(
     if carriers.is_empty() || !has_unknown_surface(ir) {
         return Ok(0);
     }
-    let (charts, unread) =
-        crate::families::consolidated::a5_chart::a5_chart_boundaries(source.data, source.records);
-    refusal.push_a5_charts_unread(unread.len());
-    let charts = charts
-        .into_iter()
-        .filter(|chart| {
-            chart
-                .sides
-                .iter()
-                .map(|side| side.pos)
-                .collect::<HashSet<_>>()
-                .len()
-                == 4
-        })
-        .collect::<Vec<_>>();
+    // The native decode reports the charts that do not read, on every route.
+    let charts =
+        crate::families::consolidated::a5_chart::a5_chart_boundaries(source.data, source.records)
+            .0
+            .into_iter()
+            .filter(|chart| {
+                chart
+                    .sides
+                    .iter()
+                    .map(|side| side.pos)
+                    .collect::<HashSet<_>>()
+                    .len()
+                    == 4
+            })
+            .collect::<Vec<_>>();
     let owners = crate::families::b2::records::b2_adjacent_face_counted_owners_from_records(
         source.data,
         source.records,

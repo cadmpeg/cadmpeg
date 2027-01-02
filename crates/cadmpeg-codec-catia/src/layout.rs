@@ -1078,28 +1078,6 @@ pub(crate) mod b5_line_profile {
     pub(crate) const PARAMETER_RANGE: usize = 57;
 }
 
-/// Byte offsets for the `b5_arc_profile` record.
-///
-/// Spec §6.7. Record length 113 B.
-pub(crate) mod b5_arc_profile {
-    /// Record length in bytes. Spec §6.7.
-    pub(crate) const LEN: usize = 113;
-    /// Offset of `center` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const CENTER: usize = 1;
-    /// Offset of `direction_x` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const DIRECTION_X: usize = 25;
-    /// Offset of `direction_y` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const DIRECTION_Y: usize = 49;
-    /// Offset of `radius` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const RADIUS: usize = 73;
-    /// Offset of `parameter_range` (`f64[2]`, little-endian). Spec §6.7.
-    pub(crate) const PARAMETER_RANGE: usize = 81;
-    /// Offset of `one` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const ONE: usize = 97;
-    /// Offset of `chart_origin` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const CHART_ORIGIN: usize = 105;
-}
-
 /// Byte offsets for the `b5_surface_copy_tail` record.
 ///
 /// Spec §6.7. Record length 132 B.

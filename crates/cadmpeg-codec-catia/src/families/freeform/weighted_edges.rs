@@ -723,33 +723,27 @@ fn build_general_lifted_plan(
                 continue;
             };
             let mut pcurve_out = pcurve_raw;
-            if sense == Sense::Reversed {
-                let Ok(rev_curve) = crate::nurbs::reverse_nurbs_curve(&lifted, range) else {
-                    continue;
-                };
-                lifted = rev_curve;
-                if attach_nurbs_pcurve {
-                    if let Some(rev_pc) = crate::nurbs::reverse_pcurve_geometry(
-                        &pcurve_out,
-                        range,
-                        refusal,
-                        "lifted consolidated pcurve",
-                    ) {
-                        pcurve_out = rev_pc;
-                    } else {
-                        attach_nurbs_pcurve = false;
-                    }
-                }
-            }
-            let geom = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(lifted.clone()));
-            let Some(canonical) = crate::nurbs::canonical_model_curve_range(
-                &geom,
-                range,
-                refusal,
-                "lifted consolidated curve",
-            ) else {
+            let from_to = match sense {
+                Sense::Forward => range,
+                Sense::Reversed => [range[1], range[0]],
+            };
+            let Some((lifted, canonical)) =
+                crate::nurbs::nurbs_from_to(lifted, from_to, refusal, "lifted consolidated curve")
+            else {
                 continue;
             };
+            if sense == Sense::Reversed && attach_nurbs_pcurve {
+                if let Some(rev_pc) = crate::nurbs::reverse_pcurve_geometry(
+                    &pcurve_out,
+                    range,
+                    refusal,
+                    "lifted consolidated pcurve",
+                ) {
+                    pcurve_out = rev_pc;
+                } else {
+                    attach_nurbs_pcurve = false;
+                }
+            }
             let Ok(curve_range) = ParameterInterval::new(canonical) else {
                 continue;
             };
@@ -919,7 +913,7 @@ fn line_curve(
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = geometry else {
         return Ok(None);
     };
-    let Some(mut cache) = cadmpeg_ir::eval::nurbs_surface_isocurve(ctx, surface, axis, side.fixed)?
+    let Some(cache) = cadmpeg_ir::eval::nurbs_surface_isocurve(ctx, surface, axis, side.fixed)?
     else {
         return Ok(None);
     };
@@ -932,10 +926,6 @@ fn line_curve(
     };
     let mut line = PcurveGeometry::Line(line);
     if reversed {
-        let Ok(reversed_cache) = crate::nurbs::reverse_nurbs_curve(&cache, interval) else {
-            return Ok(None);
-        };
-        cache = reversed_cache;
         let PcurveGeometry::Line(original) = &line else {
             return Ok(None);
         };
@@ -950,13 +940,14 @@ fn line_curve(
         };
         line = PcurveGeometry::Line(reversed_line);
     }
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(cache.clone()));
-    let Some(interval) = crate::nurbs::canonical_model_curve_range(
-        &geometry,
-        interval,
-        refusal,
-        "weighted surface curve",
-    ) else {
+    let from_to = if reversed {
+        [interval[1], interval[0]]
+    } else {
+        interval
+    };
+    let Some((cache, interval)) =
+        crate::nurbs::nurbs_from_to(cache, from_to, refusal, "weighted surface curve")
+    else {
         return Ok(None);
     };
     let Ok(range) = ParameterInterval::new(interval) else {
@@ -1563,8 +1554,12 @@ pub(in crate::families) fn attach_with_journal(
                         .and_then(|chart| super::consolidated_jet_pcurve(jet, &chart, refusal));
                     let mut lifted = lifted;
                     if sense == Sense::Reversed {
-                        let Ok(reversed) = crate::nurbs::reverse_nurbs_curve(&lifted, other_range)
-                        else {
+                        let Some((reversed, _)) = crate::nurbs::nurbs_from_to(
+                            lifted,
+                            [other_range[1], other_range[0]],
+                            refusal,
+                            "weighted plane curve",
+                        ) else {
                             continue;
                         };
                         lifted = reversed;

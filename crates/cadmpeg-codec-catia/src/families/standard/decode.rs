@@ -2876,9 +2876,10 @@ fn try_decode_standard_population<'a>(
     }
     ir.geometry.surfaces = surfaces;
     let resolved_consolidated_revolutions =
-        crate::families::b2::records::b2_resolved_revolutions_from_records(
+        crate::families::b2::records::b2_resolved_revolutions_with_refusals(
             &scan.data,
             consolidated_records,
+            Some(refusal),
         );
     let resolved_revolution_count = resolved_consolidated_revolutions.len();
     let consolidated_revolutions = match append_consolidated_revolutions(

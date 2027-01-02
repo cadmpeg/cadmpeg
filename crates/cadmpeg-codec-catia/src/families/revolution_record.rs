@@ -16,14 +16,14 @@ use crate::wire::bytes::read_f64_array;
 
 /// The smallest span of a turn that sweeps a surface.
 const MIN_TURN_SPAN_RAD: f64 = 1.0e-9;
-/// The allowance above one full turn for a stored angular span.
-pub(in crate::families) const FULL_TURN_TOLERANCE_RAD: f64 = 1.0e-6;
+/// The allowance of a stored angular bound past a full turn or past a pole.
+pub(crate) const ANGULAR_BOUND_TOLERANCE_RAD: f64 = 1.0e-6;
 
 /// Whether the stored angular `bounds` sweep more than nothing and at most one
 /// full turn.
 pub(in crate::families) fn is_turn(bounds: [f64; 2], angular_scale: f64) -> bool {
     let span = (bounds[1] - bounds[0]) / angular_scale;
-    span > MIN_TURN_SPAN_RAD && span <= std::f64::consts::TAU + FULL_TURN_TOLERANCE_RAD
+    span > MIN_TURN_SPAN_RAD && span <= std::f64::consts::TAU + ANGULAR_BOUND_TOLERANCE_RAD
 }
 
 /// The bytes that follow the profile reference of the compact layout.

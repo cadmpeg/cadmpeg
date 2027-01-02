@@ -806,7 +806,6 @@ fn wrapper_classes_validate_good_and_report_damaged_on_sheet_route() {
         sources: &[],
         resolve: &resolve_bad,
         prev_contiguous: &prev_bad,
-        allow_unextended_mapped: false,
     };
     assert!(matches!(
         parse_surface_wrapper(0x37, &b37_87_bad, &lookup_bad),
@@ -927,7 +926,6 @@ fn rolling_extended_and_prev_contiguous_checks_on_sheet_route() {
                 sources: &[],
                 resolve: &resolve_87,
                 prev_contiguous: &prev_87,
-                allow_unextended_mapped: false,
             },
         ),
         Some(SurfaceWrapper::UnverifiedFirstRef { class: 0x37, .. })
@@ -964,7 +962,6 @@ fn rolling_extended_and_prev_contiguous_checks_on_sheet_route() {
                 sources: &[],
                 resolve: &resolve_mm,
                 prev_contiguous: &prev_mm,
-                allow_unextended_mapped: false,
             },
         ),
         Some(SurfaceWrapper::UnverifiedFirstRef { class: 0x37, .. })

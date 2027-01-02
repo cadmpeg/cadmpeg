@@ -487,49 +487,21 @@ fn face_loops(
     let mut all = Vec::with_capacity(faces.len());
     let mut senses: Vec<Vec<bool>> = vec![Vec::new(); ends.len()];
     for (face_index, face) in faces.iter().enumerate() {
-        let mut adjacent: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
-        let mut edges = Vec::new();
-        for (edge, hits) in incident.iter().enumerate() {
-            if !hits.contains(&face_index) {
-                continue;
-            }
-            let (start, end) = ends[edge];
-            adjacent.entry(start).or_default().push((edge, end));
-            adjacent.entry(end).or_default().push((edge, start));
-            edges.push(edge);
-        }
-        if edges.is_empty() || adjacent.values().any(|links| links.len() != 2) {
-            return None;
-        }
-        let mut unused: BTreeSet<usize> = edges.iter().copied().collect();
+        let edges = (0..incident.len())
+            .filter(|&edge| incident[edge].contains(&face_index))
+            .collect::<Vec<_>>();
+        let links = edges
+            .iter()
+            .map(|&edge| [ends[edge].0, ends[edge].1])
+            .collect::<Vec<_>>();
         let mut loops = Vec::new();
-        while let Some(&start_edge) = unused.iter().next() {
-            let (start, mut next) = ends[start_edge];
-            let mut edge = start_edge;
-            let mut previous = start;
-            let mut ring = Vec::new();
+        for walk in crate::solve::closed_walk::cycle_walks(&links)? {
+            let mut ring = Vec::with_capacity(walk.len());
             let mut samples = Vec::new();
-            loop {
-                if !unused.remove(&edge) {
-                    return None;
-                }
-                let forward = ends[edge].0 == previous;
+            for (index, forward) in walk {
+                let edge = edges[index];
                 ring.push((edge, forward));
                 append_samples(&mut samples, &rows[edge], forward);
-                if next == start {
-                    break;
-                }
-                let links = adjacent.get(&next)?;
-                let step = links.iter().find(|(candidate, _)| *candidate != edge)?;
-                previous = next;
-                edge = step.0;
-                next = step.1;
-                if ring.len() > edges.len() {
-                    return None;
-                }
-            }
-            if ring.len() < 2 {
-                return None;
             }
             orient_loop(&mut ring, &samples, face);
             loops.push(ring);

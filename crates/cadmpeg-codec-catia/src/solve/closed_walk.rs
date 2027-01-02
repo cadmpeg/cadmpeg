@@ -28,6 +28,39 @@ pub(crate) fn simple_cycle_walk<T: Copy + PartialEq>(
     edges: &[[T; 2]],
     start: T,
 ) -> Option<Vec<(usize, bool)>> {
+    if edges.len() < 3 || !meets_each_node_twice(edges) {
+        return None;
+    }
+    let first = edges.iter().position(|edge| edge.contains(&start))?;
+    let walk = walk_from(edges, first, start)?;
+    (walk.len() == edges.len()).then_some(walk)
+}
+
+/// Every closed loop that the edges form, when each node joins two of them.
+/// The loops are in the order of their first stored edge, which each walk
+/// leaves forward.
+pub(crate) fn cycle_walks<T: Copy + PartialEq>(
+    edges: &[[T; 2]],
+) -> Option<Vec<Vec<(usize, bool)>>> {
+    if !meets_each_node_twice(edges) {
+        return None;
+    }
+    let mut walked = vec![false; edges.len()];
+    let mut walks = Vec::new();
+    for (first, &[start, _]) in edges.iter().enumerate() {
+        if walked.get(first) == Some(&true) {
+            continue;
+        }
+        let walk = walk_from(edges, first, start)?;
+        for &(index, _) in &walk {
+            *walked.get_mut(index)? = true;
+        }
+        walks.push(walk);
+    }
+    Some(walks)
+}
+
+fn meets_each_node_twice<T: Copy + PartialEq>(edges: &[[T; 2]]) -> bool {
     let twice = |node: T| {
         edges
             .iter()
@@ -36,25 +69,31 @@ pub(crate) fn simple_cycle_walk<T: Copy + PartialEq>(
             .count()
             == 2
     };
-    if edges.len() < 3 || !edges.iter().all(|&[a, b]| a != b && twice(a) && twice(b)) {
-        return None;
-    }
-    let mut walk = Vec::with_capacity(edges.len());
-    let mut at = start;
-    let mut last = None;
+    edges.iter().all(|&[a, b]| a != b && twice(a) && twice(b))
+}
+
+/// The loop that leaves `start` along the edge `first`, among edges that meet
+/// each node twice.
+fn walk_from<T: Copy + PartialEq>(
+    edges: &[[T; 2]],
+    first: usize,
+    start: T,
+) -> Option<Vec<(usize, bool)>> {
+    let mut walk = Vec::new();
+    let (mut index, mut at) = (first, start);
     while walk.len() < edges.len() {
-        if !walk.is_empty() && at == start {
-            return None;
-        }
-        let (index, &[a, b]) = edges
-            .iter()
-            .enumerate()
-            .find(|&(index, edge)| Some(index) != last && edge.contains(&at))?;
+        let &[a, b] = edges.get(index)?;
         walk.push((index, a == at));
         at = if a == at { b } else { a };
-        last = Some(index);
+        if at == start {
+            return Some(walk);
+        }
+        index = edges
+            .iter()
+            .enumerate()
+            .position(|(other, edge)| other != index && edge.contains(&at))?;
     }
-    (at == start).then_some(walk)
+    None
 }
 
 /// The direction of each link along the closed walk. A link that returns to

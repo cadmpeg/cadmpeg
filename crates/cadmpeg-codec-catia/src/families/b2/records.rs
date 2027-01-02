@@ -861,7 +861,12 @@ pub(crate) fn b2_owner_identity_targets_from_records(
     }
     let journal = AllocationJournal::with_sources(data, &[], records);
     let mut targets = Vec::new();
+    let mut group_start = 0_usize;
     for (index, record) in records.iter().enumerate() {
+        if ends_allocation_group(data, record) {
+            group_start = index.saturating_add(1);
+            continue;
+        }
         let Some(packet) = packets.get(&(record.source_index(), record.byte_offset())) else {
             continue;
         };
@@ -883,14 +888,11 @@ pub(crate) fn b2_owner_identity_targets_from_records(
                 encoding: AllocationReferenceEncoding::BackwardDistance,
                 value: distance,
             };
-            let Some(target_index) =
-                journal
-                    .resolve_index(index, reference)
-                    .filter(|&target_index| {
-                        !records[target_index..index]
-                            .iter()
-                            .any(|record| ends_allocation_group(data, record))
-                    })
+            // A later record can take an earlier address, and is not a
+            // backward target.
+            let Some(target_index) = journal
+                .resolve_index(index, reference)
+                .filter(|target| (group_start..index).contains(target))
             else {
                 continue;
             };
@@ -2134,6 +2136,18 @@ pub(in crate::families) fn b2_revolutions_with_refusals(
     records: &[ConsolidatedRecord],
     refusal: Option<&mut crate::nurbs::LaneRefusals>,
 ) -> Vec<B2Revolution> {
+    b2_compact_revolutions(data, records, refusal)
+        .into_iter()
+        .filter_map(|(revolution, ordinals)| (ordinals == [1, 1]).then_some(revolution))
+        .collect()
+}
+
+/// The compact revolutions, each with its two profile limit ordinals.
+fn b2_compact_revolutions(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Vec<(B2Revolution, [u32; 2])> {
     parse_b2_analytic(
         data,
         records,
@@ -2141,11 +2155,10 @@ pub(in crate::families) fn b2_revolutions_with_refusals(
         "revolution",
         refusal,
         |frame, payload| {
-            // This layout is the compact one with both profile ordinals equal to 1.
-            if !(payload.len() == 0xae && payload.get(131..133) == Some(&[0x05, 0x05])) {
+            if payload.len() != 0xae {
                 return None;
             }
-            let parse = || -> Option<B2Revolution> {
+            let parse = || -> Option<(B2Revolution, [u32; 2])> {
                 let mut at = 0;
                 let profile = allocation_reference(payload, &mut at)?;
                 let record = RevolutionRecord::read(payload, at)?;
@@ -2168,18 +2181,21 @@ pub(in crate::families) fn b2_revolutions_with_refusals(
                     && angular_interval.lower() == 0.5
                     && (bounds[1] - bounds[0]) / angular_scale.get() == std::f64::consts::TAU
                     && record.mean_angle / angular_scale.get() == std::f64::consts::PI + 0.5)
-                    .then_some(B2Revolution {
-                        pos: frame.pos,
-                        reference_token,
-                        profile_reference,
-                        origin,
-                        profile_frame: record.frame,
-                        axis: record.axis,
-                        angular_range,
-                        angular_interval,
-                        profile_range,
-                        angular_scale,
-                    })
+                    .then_some((
+                        B2Revolution {
+                            pos: frame.pos,
+                            reference_token,
+                            profile_reference,
+                            origin,
+                            profile_frame: record.frame,
+                            axis: record.axis,
+                            angular_range,
+                            angular_interval,
+                            profile_range,
+                            angular_scale,
+                        },
+                        record.ordinals,
+                    ))
             };
             Some(parse())
         },
@@ -2205,22 +2221,38 @@ pub(in crate::families) fn b2_resolved_revolutions_with_refusals(
     records: &[ConsolidatedRecord],
     refusal: Option<&mut crate::nurbs::LaneRefusals>,
 ) -> Vec<B2ResolvedRevolution> {
+    let mut refusal = refusal;
     let mut profiles = std::collections::BTreeMap::new();
-    for circle in b2_circles_with_refusals(data, records, refusal) {
+    for circle in b2_circles_with_refusals(data, records, refusal.as_deref_mut()) {
         let key = (
             circle.range.lower().to_bits(),
             circle.range.upper().to_bits(),
         );
         cadmpeg_core::decode::insert_unique(&mut profiles, key, circle);
     }
-    b2_revolutions_from_records(data, records)
+    let profile_of = |revolution: &B2Revolution| {
+        let key = (
+            revolution.profile_range.lower().to_bits(),
+            revolution.profile_range.upper().to_bits(),
+        );
+        profiles.get(&key).and_then(Option::as_ref)
+    };
+    let (whole, other): (Vec<_>, Vec<_>) = b2_compact_revolutions(data, records, None)
+        .into_iter()
+        .partition(|&(_, ordinals)| ordinals == [1, 1]);
+    // A circle has no knots, and no wrapper states its range here.
+    if let Some(refusal) = refusal {
+        for (revolution, _) in &other {
+            if profile_of(revolution).is_some() {
+                refusal.push_profile_limit_ordinals_unread(revolution.pos, false);
+            }
+        }
+    }
+    whole
+        .into_iter()
         .enumerate()
-        .filter_map(|(revolution_index, revolution)| {
-            let key = (
-                revolution.profile_range.lower().to_bits(),
-                revolution.profile_range.upper().to_bits(),
-            );
-            let profile = profiles.get(&key)?.as_ref()?;
+        .filter_map(|(revolution_index, (revolution, _))| {
+            let profile = profile_of(&revolution)?;
             Some(B2ResolvedRevolution {
                 revolution_index,
                 revolution,

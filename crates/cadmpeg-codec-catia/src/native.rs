@@ -6105,7 +6105,7 @@ impl CatiaNative {
         let preview_images = preview_views(ctx, bytes, outer_directory.as_ref())?;
         let external_references = external_reference_views(ctx, &finjpl_segments)?;
         let consolidated_circles = consolidated_circles(ctx, bytes, consolidated_records)?;
-        let consolidated_a5_charts = a5_chart::derive(ctx, bytes, consolidated_records)?;
+        let consolidated_a5_charts = a5_chart::derive(ctx, bytes, consolidated_records, refusal)?;
         let consolidated_class61_records = class61::records(ctx, bytes, consolidated_records)?;
         let consolidated_class5b5c_records =
             consolidated_class5b5c_records(ctx, bytes, consolidated_records)?;

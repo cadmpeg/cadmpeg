@@ -1799,24 +1799,6 @@ Parsed by:
 | 49 | 8 | `one` | `f64` | little | spec | For `b5 03 0e`, the 73-byte payload is |
 | 57 | 16 | `parameter_range` | `f64[2]` | little | spec | For `b5 03 0e`, the 73-byte payload is |
 
-## `b5_arc_profile`
-
-Spec §6.7 · layout: byte offsets · size: 113 B
-
-Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/b5/graph.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `lead` | `u8` | little | spec | For `b5 03 0f`, the 113-byte payload is |
-| 1 | 24 | `center` | `f64[3]` | little | spec | For `b5 03 0f`, the 113-byte payload is |
-| 25 | 24 | `direction_x` | `f64[3]` | little | spec | For `b5 03 0f`, the 113-byte payload is |
-| 49 | 24 | `direction_y` | `f64[3]` | little | spec | For `b5 03 0f`, the 113-byte payload is |
-| 73 | 8 | `radius` | `f64` | little | spec | For `b5 03 0f`, the 113-byte payload is |
-| 81 | 16 | `parameter_range` | `f64[2]` | little | spec | For `b5 03 0f`, the 113-byte payload is |
-| 97 | 8 | `one` | `f64` | little | spec | For `b5 03 0f`, the 113-byte payload is |
-| 105 | 8 | `chart_origin` | `f64` | little | spec | For `b5 03 0f`, the 113-byte payload is |
-
 ## `a5_guide_jet_tail`
 
 Spec §6.4 · layout: byte offsets · size: 48 B

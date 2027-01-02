@@ -22,10 +22,10 @@ pub(in crate::families) fn chain_end(
 
 /// [`chain_end`] for a chain whose links carry a weight: `fold` adds the weight
 /// of a link to the value of the record that it names.
-pub(in crate::families) fn chain_fold<V: Copy, W>(
-    start: u32,
-    resolved: &mut HashMap<u32, Option<V>>,
-    step: impl Fn(u32) -> ControlFlow<Option<V>, (u32, W)>,
+pub(in crate::families) fn chain_fold<K: Copy + Eq + std::hash::Hash, V: Copy, W>(
+    start: K,
+    resolved: &mut HashMap<K, Option<V>>,
+    step: impl Fn(K) -> ControlFlow<Option<V>, (K, W)>,
     fold: impl Fn(W, V) -> Option<V>,
 ) -> Option<V> {
     let mut passed = Vec::new();

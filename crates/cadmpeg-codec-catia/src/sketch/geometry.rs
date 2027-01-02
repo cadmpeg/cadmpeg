@@ -26,6 +26,7 @@ use crate::checked::{is_unit_pair, RelaxedDeviation};
 use crate::classes::{EARLY_SKETCH, SKETCH_SUPPORTS};
 use crate::classes::{ELEMENT_PREFIX, FIT_POINT_CLASS, PROJECTED_CLASSES};
 use crate::design_feature::DesignFeatureTransfer;
+use crate::families::revolution_record::ANGULAR_BOUND_TOLERANCE_RAD;
 use crate::ids::neutral_history_id;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::named_records::{NamedRecord, NamedRecords};
@@ -36,7 +37,6 @@ use crate::sketch_record::{CENTERLINE_MARK, CONSTRUCTION_MARK};
 
 const CHORD_PARAMETER_REL: f64 = 1.0e-6;
 const FULL_TURN: f64 = std::f64::consts::TAU;
-const FULL_TURN_EPS: f64 = 1.0e-9;
 
 pub(super) fn transfer(
     ctx: &DecodeContext<'_>,
@@ -492,7 +492,7 @@ fn turn(bound0: FiniteReal, bound1: FiniteReal, sense: FiniteReal) -> Option<Tur
     let trace = trace(sense)?;
     let (bound0, bound1) = (bound0.get(), bound1.get());
     let span = (bound1 - bound0).abs();
-    if span == 0.0 || cadmpeg_ir::scalar::is_full_turn(span, FULL_TURN_EPS) {
+    if span == 0.0 || cadmpeg_ir::scalar::is_full_turn(span, ANGULAR_BOUND_TOLERANCE_RAD) {
         return Some(Turn::Full);
     }
     (span <= FULL_TURN).then_some(Turn::Range(match trace {

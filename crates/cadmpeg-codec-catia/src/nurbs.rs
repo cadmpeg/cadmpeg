@@ -26,7 +26,10 @@ use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 
 const EPS_NURBS_GEOMETRY: f64 = 1.0e-9;
 
-const EPS_PERIODIC_SWEEP: f64 = EPS_NURBS_GEOMETRY;
+/// The allowance above one turn that IR validation admits in the range of an
+/// edge. A stored angular bound has the wider
+/// `ANGULAR_BOUND_TOLERANCE_RAD`.
+const EPS_ADMITTED_EDGE_SWEEP: f64 = EPS_NURBS_GEOMETRY;
 
 pub(crate) fn bounded_arc(angles: [f64; 2], domain: [f64; 2]) -> Option<RationalArc> {
     RationalArc::circular(angles, domain)
@@ -313,11 +316,18 @@ impl LaneRefusals {
         );
     }
 
-    pub(crate) fn push_profile_limit_ordinals_unread(&mut self, source_offset: usize) {
+    /// Limit ordinals that do not fit the profile curve of the swept surface
+    /// at `source_offset`. `kept` says that a wrapper range gives the limits.
+    pub(crate) fn push_profile_limit_ordinals_unread(&mut self, source_offset: usize, kept: bool) {
+        let outcome = if kept {
+            "its limits are the range of the profile wrapper"
+        } else {
+            "no other stated range gives its limits, so the surface is not transferred"
+        };
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryProfileLimitOrdinalsUnread
                 .note(format!(
-                    "The surface of revolution at source offset {source_offset} sweeps a circle and states profile limit ordinals other than 1, 1; a circle has no knots, so the surface is not transferred."
+                    "The swept surface at source offset {source_offset} states profile limit ordinals that do not fit its profile curve; {outcome}."
                 ))
                 .about(source_offset),
         );
@@ -1290,6 +1300,20 @@ pub(crate) fn curve_from_to(
     }
 }
 
+/// [`curve_from_to`] for a NURBS curve.
+pub(crate) fn nurbs_from_to(
+    curve: NurbsCurve,
+    range: [f64; 2],
+    refusal: &mut LaneRefusals,
+    record: &str,
+) -> Option<(NurbsCurve, [f64; 2])> {
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
+    match curve_from_to(curve, range, refusal, record)? {
+        (CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)), range) => Some((curve, range)),
+        _ => None,
+    }
+}
+
 /// The 3D curve of a parameter curve on a plane: its poles placed in the
 /// plane.
 pub(crate) fn lift_plane_nurbs(
@@ -1608,13 +1632,14 @@ pub(crate) fn reverse_procedural_definition(
 
 pub(crate) fn canonical_periodic_range(range: [f64; 2]) -> Option<[f64; 2]> {
     let sweep = range[1] - range[0];
-    if !sweep.is_finite() || sweep <= 0.0 || sweep > std::f64::consts::TAU + EPS_PERIODIC_SWEEP {
+    if !sweep.is_finite() || sweep <= 0.0 || sweep > std::f64::consts::TAU + EPS_ADMITTED_EDGE_SWEEP
+    {
         return None;
     }
     edge_range::canonical_periodic_range(
         range,
         IncreasingParameterInterval::TURN,
-        EPS_PERIODIC_SWEEP,
+        EPS_ADMITTED_EDGE_SWEEP,
     )
 }
 

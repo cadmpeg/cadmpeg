@@ -58,10 +58,12 @@ use crate::families::object_frames::{
     insert_frame, object_stream_frames, object_stream_run_ranges, ObjectFrame,
 };
 use crate::families::reference_chain::{chain_end, chain_fold};
-use crate::families::revolution_record::{is_turn, RevolutionRecord, COMPACT_REVOLUTION_LEN};
+use crate::families::revolution_record::{
+    is_turn, RevolutionRecord, SpatialCircle, COMPACT_REVOLUTION_LEN,
+};
 use crate::layout::{
-    b5_arc_profile, b5_ellipse_pcurve_tail, b5_line_profile, b5_loop_numeric_terminal,
-    b5_plane_payload, b5_wide_fillet_tail,
+    b5_ellipse_pcurve_tail, b5_line_profile, b5_loop_numeric_terminal, b5_plane_payload,
+    b5_wide_fillet_tail,
 };
 use crate::solve::closed_walk::closes;
 use crate::wire;
@@ -1033,6 +1035,9 @@ fn parse_from_records_with_class21(
     for record in records {
         if let Some(surface) = surface_node(record, a8_headers.get(&record.object_id)) {
             surfaces.insert(record.object_id, surface);
+        }
+        if compact_revolution(record).is_some_and(|(_, revolution)| revolution.ordinals != [1, 1]) {
+            refusal.push_profile_limit_ordinals_unread(record.offset, false);
         }
     }
     for record in records {
@@ -2762,41 +2767,29 @@ fn parse_profile(record: &B5Record) -> Option<B5Profile> {
             )
         }
         0x0f => {
-            (record.payload.len() == b5_arc_profile::LEN && record.payload.first() == Some(&0x80))
-                .then_some(())?;
+            let circle = SpatialCircle::read(record.payload.strip_prefix(&[0x80])?)?;
             let [direction_x, direction_y] = unit_and_orthogonal_directions(
-                read_f64_array::<3>(&record.payload, b5_arc_profile::DIRECTION_X)?
-                    .map(FiniteReal::get),
-                read_f64_array::<3>(&record.payload, b5_arc_profile::DIRECTION_Y)?
-                    .map(FiniteReal::get),
+                [circle.x, circle.y]
+                    .map(|direction| <[f64; 3]>::from(*UnitVector3::from(direction).as_raw())),
             )?;
-            let radius = PositiveReal::new(f64_le(&record.payload, b5_arc_profile::RADIUS)?.get())?;
-            let parameter_range = [
-                f64_le(&record.payload, b5_arc_profile::PARAMETER_RANGE)?.get(),
-                f64_le(
-                    &record.payload,
-                    b5_arc_profile::PARAMETER_RANGE.checked_add(std::mem::size_of::<f64>())?,
-                )?
-                .get(),
-            ];
-            let chart_origin = f64_le(&record.payload, b5_arc_profile::CHART_ORIGIN)?.get();
+            let radius = PositiveReal::new(circle.radius)?;
             let scaled = |value: f64| value / radius.get();
-            (periodic_angular_range_is_valid(
-                parameter_range.map(scaled),
+            periodic_angular_range_is_valid(
+                circle.range.map(scaled),
                 [
-                    scaled(chart_origin),
-                    scaled(chart_origin) + std::f64::consts::TAU,
+                    scaled(circle.shift.get()),
+                    scaled(circle.shift.get()) + std::f64::consts::TAU,
                 ],
-            ) && f64_le(&record.payload, b5_arc_profile::ONE)?.get() == 1.0)
-                .then_some(())?;
+            )
+            .then_some(())?;
             Some(B5Profile::Conic {
-                center: f64_point(&record.payload, b5_arc_profile::CENTER)?,
+                center: FinitePoint3::new(circle.center)?,
                 directions: [
                     FiniteVector3::new(direction_x.get().into())?,
                     FiniteVector3::new(direction_y.get().into())?,
                 ],
                 scale: radius,
-                parameter_range: IncreasingParameterInterval::new(parameter_range)?,
+                parameter_range: IncreasingParameterInterval::new(circle.range)?,
             })
         }
         _ => None,
@@ -3108,14 +3101,9 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
             })
         }
         0x2d => {
-            let mut position = 1;
-            let profile_curve = wire::tokens::object_ref(&record.payload, &mut position)?;
-            (record.payload.len() == position.checked_add(COMPACT_REVOLUTION_LEN)?
-                && record.payload.first() == Some(&0x81))
-            .then_some(())?;
-            // This layout is the compact one with both profile ordinals equal to 1.
-            let revolution = RevolutionRecord::read(&record.payload, position)
-                .filter(|revolution| revolution.ordinals == [1, 1])?;
+            let (profile_curve, revolution) = compact_revolution(record)?;
+            // A profile here has no knots and no wrapper range.
+            (revolution.ordinals == [1, 1]).then_some(())?;
             is_turn(revolution.angular_bounds, revolution.angular_scale).then_some(())?;
             Some(B5Surface::Revolution {
                 profile_curve,
@@ -3128,6 +3116,17 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
         }
         _ => None,
     }
+}
+
+/// The profile reference and the fields of a compact class-`2d` record.
+fn compact_revolution(record: &B5Record) -> Option<(u32, RevolutionRecord)> {
+    (record.family == 0xb5 && record.class == 0x2d).then_some(())?;
+    let mut position = 1;
+    let profile = wire::tokens::object_ref(&record.payload, &mut position)?;
+    (record.payload.len() == position.checked_add(COMPACT_REVOLUTION_LEN)?
+        && record.payload.first() == Some(&0x81))
+    .then_some(())?;
+    Some((profile, RevolutionRecord::read(&record.payload, position)?))
 }
 
 fn surface_node(

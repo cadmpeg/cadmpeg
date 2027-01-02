@@ -74,6 +74,22 @@ pub(in crate::families) fn swept_limits(
     }
 }
 
+/// The part of a profile that a swept surface states: the limits that the
+/// ordinals name. A profile without knots also covers the range of its
+/// wrapper, `stated`. `None` when the ordinals do not fit the profile.
+pub(in crate::families) fn swept_span(
+    lane: Option<&KnotLane>,
+    ordinals: [u32; 2],
+    offsets: [f64; 2],
+    stated: Option<[f64; 2]>,
+) -> Option<[f64; 2]> {
+    let [lower, upper] = swept_limits(lane, ordinals, offsets)?;
+    Some(match (lane, stated) {
+        (None, Some([start, end])) => [lower.min(start), upper.max(end)],
+        _ => [lower, upper],
+    })
+}
+
 impl KnotLane {
     pub(in crate::families) fn limits(
         &self,

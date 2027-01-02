@@ -221,6 +221,8 @@ pub(super) struct DirectExtrusion {
     pub(super) directrix: AllocationReference,
     direction: UnitVector3,
     v_range: [f64; 2],
+    pub(super) profile_limits: [f64; 2],
+    pub(super) ordinals: [u32; 2],
 }
 
 impl DirectExtrusion {
@@ -259,6 +261,8 @@ impl DirectExtrusion {
             directrix,
             direction,
             v_range,
+            profile_limits: [u_lo, u_hi],
+            ordinals: [first_arc, last_arc],
         })
     }
 
