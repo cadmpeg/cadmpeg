@@ -392,10 +392,8 @@ fn recovers_damaged_header_and_isolates_corrupt_ifczip_member() {
     for sample in [ifc.as_slice(), zip_bytes.as_slice()] {
         let len = sample.len();
         for cut in [0, 1, 16, len / 2, len - 1] {
-            // discarded-value: panic-freedom sweep over truncated prefixes
-            let _ = codec.inspect(&mut Cursor::new(&sample[..cut]), &InspectOptions::default());
-            // discarded-value: panic-freedom sweep over truncated prefixes
-            let _ = codec.decode(&mut Cursor::new(&sample[..cut]), &DecodeOptions::default());
+            drop(codec.inspect(&mut Cursor::new(&sample[..cut]), &InspectOptions::default()));
+            drop(codec.decode(&mut Cursor::new(&sample[..cut]), &DecodeOptions::default()));
         }
     }
 }

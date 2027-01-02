@@ -1020,10 +1020,8 @@ fn survives_truncated_binary_huge_array_count_and_lossy_ascii_utf8() {
     // Truncated slices never panic.
     let len = bytes.len();
     for cut in [0, 1, 16, 27, len / 2, len - 1] {
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = FbxCodec.inspect(&mut Cursor::new(&bytes[..cut]), &InspectOptions::default());
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = FbxCodec.decode(&mut Cursor::new(&bytes[..cut]), &DecodeOptions::default());
+        drop(FbxCodec.inspect(&mut Cursor::new(&bytes[..cut]), &InspectOptions::default()));
+        drop(FbxCodec.decode(&mut Cursor::new(&bytes[..cut]), &DecodeOptions::default()));
     }
 
     // Forced ASCII parse with invalid UTF-8 byte after valid section recovers nodes.
