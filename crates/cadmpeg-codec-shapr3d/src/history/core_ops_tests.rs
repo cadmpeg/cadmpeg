@@ -654,11 +654,10 @@ fn type1_qualifiers_resolve_unique_extrude_faces_and_reject_ambiguous() {
         1
     );
     let named: Vec<_> = names.entries().keys().cloned().collect();
+    // The face of tag 102. The claims on the face of tag 101 differ.
     assert_eq!(
         named,
-        [EntityRef::Face(
-            FaceId::mint("shapr3d:brep:face#102").unwrap()
-        )]
+        [EntityRef::Face(FaceId::mint("shapr3d:p10:face#5").unwrap())]
     );
 }
 
