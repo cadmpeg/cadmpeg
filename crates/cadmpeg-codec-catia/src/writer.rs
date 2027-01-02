@@ -97,6 +97,8 @@ impl EncoderBackend for CatiaCodec {
             NativeDispositions::written(),
         );
         if edited {
+            // The patch touches only decoded literals and update flags.
+            body.retain_unread_feature_operands();
             body.notes
                 .push("Update the part in CATIA to rebuild the modified dimensions.".to_owned());
         }

@@ -15,7 +15,7 @@ use cadmpeg_ir::ids::FormatId;
 pub enum Format {
     /// CADIR JSON. Also spelled `json`.
     Cadir,
-    /// CATIA V5 `.CATPart` (unchanged source replay only).
+    /// CATIA V5 `.CATPart` (source replay and supported dimension edits).
     #[cfg(feature = "catia")]
     Catia,
     /// ISO 10303-21 STEP.

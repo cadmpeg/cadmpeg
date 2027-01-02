@@ -67,6 +67,15 @@ fn patch_updates_one_limit_and_invalidates_the_existing_result() {
             .write_to(&mut output)
             .unwrap();
         assert!(matches!(report.write_path(), WritePath::Patched { .. }));
+        assert!(ir
+            .design
+            .features
+            .iter()
+            .any(|feature| feature.unstated.is_some()));
+        assert!(!report
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "value.unwritable"));
         assert_eq!(src.len(), output.len());
         let reread = decode(&output);
         let changed = reread
